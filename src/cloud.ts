@@ -9,6 +9,7 @@ export const supabase = createClient(
 const META = 'nsk-ceiling-cloud-v1'
 type Workspace<P, C> = { projects: P[]; catalog: C[] }
 type Remote<P, C> = Workspace<P, C> & { revision: number; updated_at: string }
+type JobSync = { project_id: string; payload: unknown; balance: number; total: number; final: number }
 type Meta = { uid: string; revision: number; fingerprint: string }
 type Conflict = { revision: number | null }
 
@@ -30,7 +31,7 @@ function errorText(e: unknown): string {
   return e && typeof e === 'object' && 'message' in e ? String(e.message) : String(e)
 }
 
-export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<P, C>) => void, pristine: (w: Workspace<P, C>) => boolean) {
+export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<P, C>) => void, pristine: (w: Workspace<P, C>) => boolean, buildJob: (p: P) => JobSync) {
   const [session, setSession] = useState<Session | null>(null)
   const [ready, setReady] = useState(false)
   const [status, setStatus] = useState('Локальний режим')
@@ -41,6 +42,7 @@ export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<
   current.current = workspace
   const applyRef = useRef(apply); applyRef.current = apply
   const pristineRef = useRef(pristine); pristineRef.current = pristine
+  const buildJobRef = useRef(buildJob); buildJobRef.current = buildJob
   const owner = useRef<string | null>(null)
   const meta = useRef<Meta | null>(readMeta())
   const pendingConflict = useRef<Conflict | null>(null)
@@ -60,7 +62,7 @@ export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<
     return () => subscription.unsubscribe()
   }, [])
 
-  const sync = useCallback(async (choice?: 'local' | 'cloud') => {
+  const sync = useCallback(async (choice?: 'local' | 'cloud', refreshJobs = false) => {
     const uid = owner.current, epoch = generation.current
     if (!uid || running.current || (pendingConflict.current && !choice)) return
     if (!navigator.onLine) { setStatus('Офлайн · зміни залишаються на пристрої'); return }
@@ -88,6 +90,7 @@ export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<
       const remote = result.data as Remote<P,C> | null
       if (remote && (!Array.isArray(remote.projects) || !Array.isArray(remote.catalog) || !Number.isSafeInteger(remote.revision))) throw new Error('Некоректний формат даних у базі')
       const local = current.current, localHash = fingerprint(local)
+      const makeJob = buildJobRef.current
       const cloud = remote ? { projects: remote.projects, catalog: remote.catalog } : null
       const baseline = meta.current?.uid === uid ? meta.current : null
       const same = cloud !== null && fingerprint(cloud) === localHash
@@ -100,7 +103,7 @@ export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<
         mark(cloud, remote.revision); finish()
       }
       if (choice === 'cloud') { receive(); return }
-      if (!choice && same && remote) { mark(local, remote.revision); finish(); return }
+      if (!choice && same && remote && !refreshJobs) { mark(local, remote.revision); finish(); return }
       if (!choice) {
         if (differentAccount) { raise(remote); return }
         if (remote && !baseline) {
@@ -113,15 +116,26 @@ export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<
             if (dirty) raise(remote); else receive()
             return
           }
-          if (!dirty) { finish(); return }
+          if (!dirty && !refreshJobs) { finish(); return }
         }
         if (!remote && baseline) { raise(null); return }
       }
       const revision = remote ? remote.revision + 1 : 1
       const payload = { projects: local.projects, catalog: local.catalog, revision, updated_at: new Date().toISOString() }
-      const saved = remote
-        ? await supabase.from('ceiling_workspace').update(payload).eq('user_id', uid).eq('revision', remote.revision).select('revision').maybeSingle()
-        : await supabase.from('ceiling_workspace').insert({ user_id: uid, ...payload }).select('revision').single()
+      let saved
+      if (remote) {
+        const jobs = await supabase.from('ceiling_jobs').select('project_id').eq('owner_id', uid)
+        if (!valid()) return
+        if (jobs.error) throw jobs.error
+        const ids = new Set((jobs.data || []).map(j => j.project_id))
+        const jobUpdates = local.projects.filter(p => ids.has((p as {id?: string}).id)).map(makeJob)
+        saved = await supabase.rpc('ceiling_save_workspace_jobs_h1', {
+          p_revision: remote.revision, p_projects: local.projects, p_catalog: local.catalog,
+          p_jobs: jobUpdates
+        }).maybeSingle()
+      } else {
+        saved = await supabase.from('ceiling_workspace').insert({ user_id: uid, ...payload }).select('revision').single()
+      }
       if (!valid()) return
       if (saved.error?.code === '23505' || (!saved.error && !saved.data)) {
         setStatus('Дані змінилися на іншому пристрої · повторна перевірка'); return
