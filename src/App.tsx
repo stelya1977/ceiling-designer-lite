@@ -377,7 +377,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.58')
+        setUpdateAvailable(event.data.version !== '0.7.58-hotfix.1')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -425,7 +425,14 @@ export default function App() {
     setEditingCatalogId(null)
   }, w => w.projects.length === 1 && w.projects[0].id === 'NSK-001'
     && JSON.stringify(normalizeProjects([{ ...w.projects[0], created: '' }])) === JSON.stringify(normalizeProjects([{ ...demo[0], created: '' }]))
-    && JSON.stringify(w.catalog) === JSON.stringify(defaultCatalog))
+    && JSON.stringify(w.catalog) === JSON.stringify(defaultCatalog), p => {
+      const info = projectPayment(p)
+      let payload: JobPayload | null = null
+      if (!p.archivedAt || p.completedAt) {
+        try { if (!unverifiedMeasuredRooms(p).length && !missingBounds(p)) payload = buildWorkerTask(p).payload } catch { /* Invalid technical data: keep collection locked until corrected. */ }
+      }
+      return { project_id: p.id, payload, balance: Math.round(info.balance*100)/100, total: info.total, final: Math.round(info.final*100)/100 }
+    })
   async function submitCloudLogin(e: React.FormEvent) {
     e.preventDefault(); setLoginBusy(true); setLoginError('')
     try { await cloud.login(loginEmail, loginPassword); setLoginPassword(''); setLoginOpen(false) }
@@ -1311,7 +1318,7 @@ export default function App() {
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.58</small>
+          <small>Версія 0.7.58-hotfix.1</small>
         </div>
       </aside>
 
@@ -1322,9 +1329,9 @@ export default function App() {
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.58</small>
+            <small>v0.7.58-hotfix.1</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
-            {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync()}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
+            {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
         </header>
         {updateAvailable && <div className="panel" style={{margin:12,borderColor:'#ffb900'}} role="status"><b>Доступне оновлення програми</b><p className="muted">Заверши редагування та збережи об’єкт перед перезапуском.</p><button className="button primary" disabled={!!storageWarning || cloud.busy} onClick={()=>{if(confirm('Перезапустити програму? Незбережені чернетки можуть бути втрачені.'))window.location.reload()}}>Оновити програму</button></div>}
@@ -1889,7 +1896,7 @@ export default function App() {
               </div>
             </div>
             {cloud.session && <ObserverEstimateButton key={`observer-estimate-${active.id}`} projectId={active.id} disabled={cloud.status!=='Синхронізовано'||cloud.busy||!!cloud.conflict} build={()=>({total:projectPayment(active).total,lines:estimateRows(active).flatMap(section=>section.detailedRows.map(row=>({room:section.room.name,label:row.label,quantity:row.quantity,unit:row.unit,unitPrice:row.unitPrice,amount:row.amount})))})}/>}
-            {cloud.session && <JobAssignment key={`assignment-${active.id}`} owner={cloud.session.user.id} projectId={active.id} disabled={(!!active.archivedAt && !active.completedAt) || cloud.status!=='Синхронізовано' || cloud.busy || !!cloud.conflict} build={()=>{if(unverifiedMeasuredRooms(active).length)throw new Error('Перевір геометрію стель перед публікацією: '+unverifiedMeasuredRooms(active).map(r=>r.name).join(', '));if(missingBounds(active))throw new Error('Введи габаритні розміри для кошторису перед публікацією.');return {payload:buildWorkerTask(active).payload,balance:projectPayment(active).balance,final:projectPayment(active).final,project:active}}} onAcceptCompletion={()=>archiveActive(true)} onPaymentSync={()=>void cloud.sync()}/>}
+            {cloud.session && <JobAssignment key={`assignment-${active.id}`} owner={cloud.session.user.id} projectId={active.id} disabled={(!!active.archivedAt && !active.completedAt) || cloud.status!=='Синхронізовано' || cloud.busy || !!cloud.conflict} build={()=>{const p=projects.find(p=>p.id===active.id);if(!p)throw new Error('Збережи об’єкт перед публікацією.');if(unverifiedMeasuredRooms(p).length)throw new Error('Перевір геометрію стель перед публікацією: '+unverifiedMeasuredRooms(p).map(r=>r.name).join(', '));if(missingBounds(p))throw new Error('Введи габаритні розміри для кошторису перед публікацією.');return {payload:buildWorkerTask(p).payload,balance:projectPayment(p).balance,final:projectPayment(p).final,project:p}}} onAcceptCompletion={()=>archiveActive(true)} onPaymentSync={()=>void cloud.sync()}/>}
             {cloud.session && <JobPhotos key={`photos-${active.id}`} owner={cloud.session.user.id} project={active.id} admin/>}
             {active.completedAt && <div className="panel" style={{marginBottom:18}}>
               <h2>Оплата виконаного об’єкта</h2>
