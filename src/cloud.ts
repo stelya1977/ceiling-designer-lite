@@ -103,8 +103,11 @@ export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<
         mark(cloud, remote.revision); finish()
       }
       if (choice === 'cloud') { receive(); return }
-      if (!choice && same && remote && !refreshJobs) { mark(local, remote.revision); finish(); return }
-      if (!choice) {
+      if (!choice && same && remote) {
+        if (!refreshJobs) { mark(local, remote.revision); finish(); return }
+        // The same cloud revision is safe to refresh even after a local metadata reset.
+      }
+      if (!choice && !same) {
         if (differentAccount) { raise(remote); return }
         if (remote && !baseline) {
           if (pristineRef.current(local)) receive(); else raise(remote)
@@ -119,6 +122,15 @@ export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<
           if (!dirty && !refreshJobs) { finish(); return }
         }
         if (!remote && baseline) { raise(null); return }
+      }
+      if (choice === 'local' && remote) {
+        type WorkflowState = { id?: string; completedAt?: string; workerReceiptId?: string; finalPayment?: number }
+        const localById = new Map((local.projects as WorkflowState[]).map(p => [p.id,p]))
+        const lostCompletion = (remote.projects as WorkflowState[]).some(p => {
+          const next = localById.get(p.id)
+          return (!!p.completedAt && !next?.completedAt) || (!!p.workerReceiptId && next?.workerReceiptId !== p.workerReceiptId)
+        })
+        if (lostCompletion) throw new Error('У хмарі вже завершено монтаж або зафіксовано оплату. Спочатку обери хмарну версію; не перезаписуй завершені завдання застарілими даними.')
       }
       const revision = remote ? remote.revision + 1 : 1
       const payload = { projects: local.projects, catalog: local.catalog, revision, updated_at: new Date().toISOString() }
