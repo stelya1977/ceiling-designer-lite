@@ -1,10 +1,10 @@
 import NumericInput from './NumericInput'
 import { calculate, categoryOf, hasIncludedLed, ledMaterialLength, newSelection, num, snapshot, stockPlan, type CatalogItem, type RoomPricing, type Selection, type Category } from './pricing'
 
-type Props = { pricing: RoomPricing; catalog: CatalogItem[]; area: number | null; perimeter: number | null; onChange:(p:RoomPricing)=>void }
+type Props = { curve?:{length:number;price:number;amount:number}; pricing: RoomPricing; catalog: CatalogItem[]; area: number | null; perimeter: number | null; onChange:(p:RoomPricing)=>void }
 const format=(n:number)=>n.toLocaleString('uk-UA',{maximumFractionDigits:2})
 const money=(n:number)=>`${Math.round(n).toLocaleString('uk-UA')} ₴`
-export default function RoomComponents({pricing:p,catalog,area,perimeter,onChange}:Props){
+export default function RoomComponents({pricing:p,catalog,area,perimeter,onChange,curve}:Props){
  const e=calculate(p,area||0,perimeter||0)
  const update=(patch:Partial<RoomPricing>)=>onChange({...p,...patch})
  const edit=(id:string,patch:Partial<Selection>)=>update({items:p.items.map(x=>x.id===id?{...x,...patch}:x)})
@@ -44,6 +44,6 @@ export default function RoomComponents({pricing:p,catalog,area,perimeter,onChang
     {input(`Кути стандартного профілю, шт. (${p.standard.freeCorners} безкоштовно; далі ${p.standard.cornerPrice} ₴)`,p.standardCorners,q=>update({standardCorners:q}),true)}
   </div>
   {section('Профілі')}{section('Карнизи')}{section('Освітлення основне')}{section('Інше')}
-  <div className="panel"><h2>Попередній кошторис кімнати</h2><p className="muted">Ціни зафіксовані в кімнаті. Зміни в каталозі не перераховують її автоматично.</p><button className="button secondary" onClick={refresh}>Оновити тарифи з каталогу</button>{e.rows.map((r,i)=><div className="info-row" key={i}><span>{r.label}</span><b>{money(r.amount)}</b></div>)}<div className="room-area"><span>Разом попередньо</span><strong>{money(e.total)}</strong></div></div>
+  <div className="panel"><h2>Попередній кошторис кімнати</h2><p className="muted">Ціни зафіксовані в кімнаті. Зміни в каталозі не перераховують її автоматично.</p><button className="button secondary" onClick={refresh}>Оновити тарифи з каталогу</button>{e.rows.map((r,i)=><div className="info-row" key={i}><span>{r.label}</span><b>{money(r.amount)}</b></div>)}{!!curve?.amount&&<div className="info-row"><span>Заокруглення ({format(curve.length)} м)</span><b>{money(curve.amount)}</b></div>}<div className="room-area"><span>Разом попередньо</span><strong>{money(e.total+(curve?.amount||0))}</strong></div></div>
  </div>
 }

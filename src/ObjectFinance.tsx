@@ -1,4 +1,4 @@
-import Transport from './Transport'
+import Transport from './TransportView'
 import {transportTotal,type TransportSettings} from './transport'
 import type {Consumable,ConsumableNeed} from './consumables'
 import NumericInput from './NumericInput'

@@ -1,0 +1,3 @@
+const a=require('node:assert/strict'),path=require('node:path');const {suggestMissingDiagonals:s,solveMeasuredPolygon:solve}=require(path.join(process.argv[2]||'/tmp/ceiling-tests','measuredGeometry.js'));
+const rect=[{x:0,y:3},{x:0,y:0},{x:4,y:0},{x:4,y:3}];a.equal(s(rect,{}).length,1);a.deepEqual(s(rect,{'A-C':5}),[]);
+const L=[{x:0,y:4},{x:0,y:0},{x:5,y:0},{x:5,y:2},{x:2,y:2},{x:2,y:4}];const d={};const keys=s(L,d);a.equal(keys.length,3);for(const k of keys){const p=L[k.charCodeAt(0)-65],q=L[k.charCodeAt(2)-65];d[k]=Math.hypot(p.x-q.x,p.y-q.y)}a.deepEqual(s(L,d),[]);a.ok(solve([4,5,2,3,2,2],d,L).ok);delete d[keys[0]];a.equal(s(L,d).length,1);a.equal(s([{x:0,y:0},{x:1,y:1},{x:0,y:1},{x:1,y:0}],{}),null);console.log('Diagonal suggestion assertions passed');

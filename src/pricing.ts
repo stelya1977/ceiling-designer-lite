@@ -4,14 +4,14 @@ export type Category = 'Полотна' | 'Профілі' | 'Карнизи' | 
 export type CatalogCategory = Category | 'LED-профілі'
 export type Unit = 'м' | 'шт.' | 'м²'
 export type PurchasePrices = { purchasePrice?: string; cornerPurchasePrice?: string; ledPurchasePrice?: string; powerPurchasePrice?: string; grillePurchasePrice?: string }
-export type CatalogItem = PurchasePrices & { consumables?: Consumable[]; warehouse?: WarehouseData; id: string; category: CatalogCategory; name: string; price: string; unit: Unit; stockLength: string; cornerPrice: string; freeCorners: string; description: string; billStock?: boolean; ledPrice?: string; powerPrice?: string; grillePrice?: string }
+export type CatalogItem = PurchasePrices & { curvePrice?: string; consumables?: Consumable[]; warehouse?: WarehouseData; id: string; category: CatalogCategory; name: string; price: string; unit: Unit; stockLength: string; cornerPrice: string; freeCorners: string; description: string; billStock?: boolean; ledPrice?: string; powerPrice?: string; grillePrice?: string }
 export type Selection = { id: string; item: CatalogItem; quantity: string; corners: string; color: 'white'|'black'; ledEnabled: boolean; ledLength: string; ledColor: string; includedLedDisabled?: boolean; includedLedLength?: string; power: string; grilles: string }
 export type RoomPricing = { fabric: CatalogItem | null; standard: CatalogItem; insert: CatalogItem; insertColor: 'white'|'black'; insertOverride: string; standardCorners: string; items: Selection[] }
 export const categories: Category[] = ['Полотна', 'Профілі', 'Карнизи', 'Освітлення основне', 'Інше']
 export const categoryOf = (item: CatalogItem): Category => item.category === 'LED-профілі' ? 'Освітлення основне' : item.category
 export const num = (value: unknown) => { const n = Number(String(value ?? '').replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : 0 }
 const item = (id: string, category: Category, name: string, price: string, unit: Unit, extra: Partial<CatalogItem> = {}): CatalogItem => ({id, category, name, price, unit, stockLength:'',cornerPrice:'0',freeCorners:'0',description:'',...extra})
-export const baseItems = [item('fabric-msd','Полотна','Полотно MSD Premium','700','м²'), item('standard-profile','Профілі','Стандартний профіль','0','м',{cornerPrice:'400',freeCorners:'4'}), item('decorative-insert','Інше','Декоративна вставка','100','м')]
+export const baseItems = [item('fabric-msd','Полотна','Полотно MSD Premium','700','м²'), item('standard-profile','Профілі','Стандартний профіль','0','м',{cornerPrice:'400',freeCorners:'4',curvePrice:'500'}), item('decorative-insert','Інше','Декоративна вставка','100','м')]
 const defaults: Record<string, Partial<CatalogItem>> = {
   'alutat-fly': {billStock:true, powerPrice:'1000',grillePrice:'900'},
   'shadow-ud': {billStock:false},
@@ -59,7 +59,36 @@ export function stockPlan(need: number, text: string): {length:number; bars:{len
 export type PriceRow = {label:string; amount:number}
 export type DetailedPriceRow = {label:string; quantity:number; unit:string; unitPrice:number; amount:number}
 export type Material = {label:string; quantity:number; unit:string}
-export function calculate(p: RoomPricing, area: number, perimeter: number) {
+// Client descriptions are presentation-only; technical names stay in warehouse,
+// installer tasks and payroll. Never infer a color that the editor did not offer.
+export function clientComponentName(id:string,name:string):string {
+  const n=name.trim().replace(/\s+/g,' ')
+  if(id==='shadow-ud'||/^(?:ALUTAT )?(?:Тіньовий (?:профіль )?)?UD$/i.test(n))return 'Тіньовий UD'
+  if(/^(?:Тіньовий (?:профіль )?)TT$/i.test(n)||id==='shadow-tt')return 'Тіньовий TT'
+  if(/^(?:Тіньовий (?:профіль )?)FLY$/i.test(n)||id==='shadow-fly')return 'Тіньовий FLY'
+  if(id==='alutat-fly'||/^ALUTAT FLY$/i.test(n))return 'Парящий FLY'
+  if(id==='alutat-sk30'||/^(?:Карниз )?(?:ALUTAT )?SK[ -]?3[.,]0$/i.test(n))return 'Карниз ALUTAT 3.0'
+  if(id==='fn27'||/^(?:LED-профіль )?FN[ -]?27$/i.test(n))return 'Світлова лінія FN-27'
+  if(id==='fn40'||/^(?:LED-профіль )?FN[ -]?40$/i.test(n))return 'Світлова лінія FN-40'
+  return n
+}
+export const clientLength=(n:number)=>`${n.toLocaleString('uk-UA',{minimumFractionDigits:2,maximumFractionDigits:3,useGrouping:false})} м`
+export function clientLighting(enabled:boolean,temperature?:string):string {
+  if(!enabled)return 'без підсвітки'
+  const t=(temperature||'').trim()
+  if(/тепл/i.test(t))return 'з теплою підсвіткою'+(t.match(/\d{4}/)?.[0]?' '+t.match(/\d{4}/)![0]+' K':'')
+  if(/нейтраль/i.test(t))return 'з нейтральною підсвіткою'+(t.match(/\d{4}/)?.[0]?' '+t.match(/\d{4}/)![0]+' K':'')
+  if(/холод/i.test(t))return 'з холодною підсвіткою'+(t.match(/\d{4}/)?.[0]?' '+t.match(/\d{4}/)![0]+' K':'')
+  return t?`з підсвіткою (${t})`:'з підсвіткою'
+}
+export function clientSelectionLabel(s:Selection):string {
+  const v=s.item, parts=[clientComponentName(v.id,v.name)]
+  if(v.unit==='м')parts.push('довжина '+clientLength(num(s.quantity)))
+  if(categoryOf(v)==='Карнизи'&&(s.color==='white'||s.color==='black'))parts.push(s.color==='black'?'чорний':'білий')
+  if(hasIncludedLed(v)||v.ledPrice!==undefined&&v.ledPrice!=='')parts.push(clientLighting(hasIncludedLed(v)?!s.includedLedDisabled:s.ledEnabled,s.ledColor))
+  return parts.join(', ')
+}
+export function calculate(p: RoomPricing, area: number, perimeter: number, clientLabels=false) {
   const rows: PriceRow[] = [], materials: Material[] = [], detailedRows: DetailedPriceRow[] = []
   const detail = (label:string, quantity:number, unit:string, unitPrice:number) => {if(quantity>0 && unitPrice>0)detailedRows.push({label,quantity,unit,unitPrice,amount:quantity*unitPrice})}
   const push = (label:string, amount:number) => {if(amount>0)rows.push({label,amount})}
@@ -71,6 +100,6 @@ export function calculate(p: RoomPricing, area: number, perimeter: number) {
   if(p.fabric){push(`${p.fabric.name} (${fmt(area)} м²)`,area*num(p.fabric.price));mat(p.fabric.name,area,'м²');detail(p.fabric.name,area,'м²',num(p.fabric.price))}
   if(standardLength>0){const plan=stockPlan(standardLength,p.standard.stockLength);push(`${p.standard.name} (${fmt(standardLength)} м)`,(p.standard.billStock?plan.length:standardLength)*num(p.standard.price)); detail(p.standard.name+(p.standard.billStock&&plan.length>standardLength?` (монтаж ${fmt(standardLength)} м)`:''),p.standard.billStock?plan.length:standardLength,'м',num(p.standard.price)); if(plan.bars.length)plan.bars.forEach(b=>mat(`${p.standard.name} — планка ${fmt(b.length)} м`,b.count,'шт.'));else mat(p.standard.id==='standard-profile'?'Профіль пластиковий':p.standard.name,standardLength,'м');push(`Додаткові кути ${p.standard.name}`,Math.max(0,num(p.standardCorners)-num(p.standard.freeCorners))*num(p.standard.cornerPrice));detail(`Додаткові кути ${p.standard.name}`,Math.max(0,num(p.standardCorners)-num(p.standard.freeCorners)),'шт.',num(p.standard.cornerPrice))}
   push(`${p.insert.name} (${fmt(insertLength)} м)`,insertLength*num(p.insert.price));mat(`${p.insert.name} (${p.insertColor==='white'?'біла':'чорна'})`,insertLength,'м');detail(`${p.insert.name} (${p.insertColor==='white'?'біла':'чорна'})`,insertLength,'м',num(p.insert.price))
-  for(const s of p.items){const v=s.item,q=num(s.quantity);if(!q)continue;const plan=v.unit==='м'?stockPlan(q,v.stockLength):{length:q,bars:[]};const color=categoryOf(v)==='Карнизи'?` (${s.color==='white'?'білий':'чорний'})`:'';const name=v.name+color;let amount=(v.billStock?plan.length:q)*num(v.price);const corners=num(s.corners);amount+=Math.max(0,corners-num(v.freeCorners))*num(v.cornerPrice); const led=s.ledEnabled?num(s.ledLength):0;amount+=led*num(v.ledPrice)+num(s.power)*num(v.powerPrice)+num(s.grilles)*num(v.grillePrice);push(`${name} (${fmt(q)} ${v.unit})${led>0?` · ${s.ledColor}`:''}`,amount);detail(name+(v.billStock&&plan.length>q?` (монтаж ${fmt(q)} ${v.unit})`:''),v.billStock?plan.length:q,v.unit,num(v.price));detail(`Кути — ${name}`,Math.max(0,corners-num(v.freeCorners)),'шт.',num(v.cornerPrice));detail(`LED ${s.ledColor} — ${name}`,led,'м',num(v.ledPrice));detail(`Блоки живлення — ${name}`,num(s.power),'шт.',num(v.powerPrice));detail(`Магнітні решітки — ${name}`,num(s.grilles),'шт.',num(v.grillePrice));mat(plan.bars.length?`${name} — монтажна довжина`:name,q,v.unit);if(plan.bars.length)plan.bars.forEach(b=>mat(`${name} — планка ${fmt(b.length)} м`,b.count,'шт.'));mat(`Кути — ${name}`,corners,'шт.');mat(`LED ${s.ledColor} — ${name}`,ledMaterialLength(s),'м');mat(`Блоки живлення — ${name}`,num(s.power),'шт.');mat(`Магнітні решітки — ${name}`,num(s.grilles),'шт.')}
+  for(const s of p.items){const v=s.item,q=num(s.quantity);if(!q)continue;const plan=v.unit==='м'?stockPlan(q,v.stockLength):{length:q,bars:[]};const color=categoryOf(v)==='Карнизи'?` (${s.color==='white'?'білий':'чорний'})`:'';const name=v.name+color;let amount=(v.billStock?plan.length:q)*num(v.price);const corners=num(s.corners);amount+=Math.max(0,corners-num(v.freeCorners))*num(v.cornerPrice); const led=s.ledEnabled?num(s.ledLength):0;amount+=led*num(v.ledPrice)+num(s.power)*num(v.powerPrice)+num(s.grilles)*num(v.grillePrice);push(`${name} (${fmt(q)} ${v.unit})${led>0?` · ${s.ledColor}`:''}`,amount);const detailName=clientLabels?clientComponentName(v.id,v.name):name;detail(clientLabels?clientSelectionLabel(s):name+(v.billStock&&plan.length>q?` (монтаж ${fmt(q)} ${v.unit})`:''),v.billStock?plan.length:q,v.unit,num(v.price));detail(`Кути — ${detailName}`,Math.max(0,corners-num(v.freeCorners)),'шт.',num(v.cornerPrice));detail(`LED ${s.ledColor} — ${detailName}`,led,'м',num(v.ledPrice));detail(`Блоки живлення — ${detailName}`,num(s.power),'шт.',num(v.powerPrice));detail(`Магнітні решітки — ${detailName}`,num(s.grilles),'шт.',num(v.grillePrice));mat(plan.bars.length?`${name} — монтажна довжина`:name,q,v.unit);if(plan.bars.length)plan.bars.forEach(b=>mat(`${name} — планка ${fmt(b.length)} м`,b.count,'шт.'));mat(`Кути — ${name}`,corners,'шт.');mat(`LED ${s.ledColor} — ${name}`,ledMaterialLength(s),'м');mat(`Блоки живлення — ${name}`,num(s.power),'шт.');mat(`Магнітні решітки — ${name}`,num(s.grilles),'шт.')}
   return {rows,detailedRows,materials,used,standardLength,insertLength,total:rows.reduce((sum,r)=>sum+r.amount,0),overrun:used>perimeter+1e-6,insertClamped:p.insertOverride!==''&&num(p.insertOverride)>standardLength+1e-6}
 }

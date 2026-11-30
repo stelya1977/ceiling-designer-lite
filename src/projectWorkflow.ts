@@ -1,4 +1,4 @@
-export type Workflow = { status: string; created: string; measurementDate?: string; archivedAt?: string; completedAt?: string; previousStatus?: string; deposit?: string; finalPayment?: number; discountPercent?: string; roundedEstimate?: boolean }
+export type Workflow = { status: string; created: string; measurementDate?: string; archivedAt?: string; completedAt?: string; previousStatus?: string; deposit?: string; finalPayment?: number; discountPercent?: string; discountAmount?: string; discountMode?: 'percent'|'amount'; roundedEstimate?: boolean }
 export const activeStatuses = ['Новий', 'Очікує завдатку', 'Завдаток отримано', 'В роботі', 'Відмовлено']
 export function localDate(value?: string) {
   const d = value ? new Date(value) : new Date()
@@ -10,10 +10,12 @@ export function projectDate(p: Pick<Workflow,'measurementDate'|'created'>) {
 }
 export function amount(value: unknown) { const n=Number(String(value??'').replace(',','.')); return Number.isFinite(n)?Math.max(0,n):0 }
 export function payment(base: number, p: Workflow) {
-  const percent = Math.min(100,amount(p.discountPercent)), discounted = amount(base)*(1-percent/100)
+  const gross=amount(base), percent = Math.min(100,amount(p.discountPercent))
+  const discount = p.discountMode==='amount' ? Math.min(gross,amount(p.discountAmount)) : gross*percent/100
+  const discounted = Math.max(0,gross-discount)
   const total = p.roundedEstimate ? Math.floor(discounted/100)*100 : Math.round(discounted)
   const deposit=amount(p.deposit), final=amount(p.finalPayment), balance=Math.max(0,total-deposit-final)
-  return {total,deposit,final,balance,paid:total>0 && balance===0,percent,discounted}
+  return {total,deposit,final,balance,paid:total>0 && balance===0,percent,discounted,discount,discountLabel:p.discountMode==='amount'?'Знижка':`Знижка (${percent}%)`}
 }
 export function archive<T extends Workflow>(p:T, now:string, complete=false):T {
   if(complete) return {...p, previousStatus:p.status==='Виконано'?p.previousStatus:p.status, status:'Виконано', archivedAt:now, completedAt:now}

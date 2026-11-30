@@ -51,10 +51,11 @@ self.addEventListener('message', event => {
 });
 self.addEventListener('push', event => {
   // No client names, addresses, or payment amounts on a locked phone.
-  let id = '';
-  try { id = event.data?.json()?.id || ''; } catch {}
-  event.waitUntil(self.registration.showNotification('НСК · Нове сповіщення', {
-    body: 'Відкрий кабінет монтажника, щоб переглянути повідомлення.',
+  let id = '', role = '', kind = '';
+  try { const payload = event.data?.json(); id = payload?.id || ''; role = payload?.role || ''; kind = payload?.kind || ''; } catch {}
+  const titles = {attendance:'Працівник на роботі',completed:'Об’єкт завершено',payment:'Отримано оплату',measurement:'Нагадування про замір',installation:'Нагадування про монтаж',test:'Тестове сповіщення'};
+  event.waitUntil(self.registration.showNotification(role === 'owner' ? 'НСК · ' + (titles[kind] || 'Нове сповіщення') : 'НСК · Нове сповіщення', {
+    body: role === 'owner' ? 'Відкрий програму, щоб переглянути деталі.' : 'Відкрий кабінет монтажника, щоб переглянути повідомлення.',
     icon: '/icon-192.png', badge: '/icon-192.png', tag: id ? 'nsk-' + id : 'nsk-push',
     data: { path: '/?notifications=1' }
   }));

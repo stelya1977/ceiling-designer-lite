@@ -16,8 +16,9 @@ export function jobAmounts(e:PayrollEstimate,rules:PayrollRule[]){
  }
  return {base_cents:Math.max(0,cents(e.total)-excluded),fixed_cents:fixed,matches}
 }
-export function workerAmounts(base:number,fixed:number,team:string[],worker:string,rate:number){
+export function workerAmounts(base:number,fixed:number,team:string[],worker:string,rate:number,workedDays:number,totalDays:number){
  const sorted=[...new Set(team)].sort(),index=sorted.indexOf(worker);if(index<0||!sorted.length)throw new Error('Не знайдено учасника монтажу')
  if(!Number.isFinite(rate)||rate<0||rate>100)throw new Error('Некоректний відсоток')
- return {percent_cents:Math.round(base*rate/100),share_cents:Math.floor(fixed/sorted.length)+(index<fixed%sorted.length?1:0)}
+ if(!Number.isSafeInteger(workedDays)||!Number.isSafeInteger(totalDays)||workedDays<1||totalDays<workedDays)throw new Error('Перевір дні участі в табелі об’єкта')
+ return {percent_cents:Math.round(base*rate/100*workedDays/totalDays),share_cents:Math.floor(fixed/sorted.length)+(index<fixed%sorted.length?1:0)}
 }
