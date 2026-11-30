@@ -52,3 +52,6 @@ export function contourDrawing(result:Extract<ContourResult,{ok:true}>,w=360,h=2
 export function containsContourPoint(result:Extract<ContourResult,{ok:true}>,point:P):boolean {
  return inside(point,clean(sample(result.outline)))&&!result.holes.some(h=>{const p=clean(sample(h));return inside(point,p)||p.some((v,i)=>near(v,p[(i+1)%p.length],point)<0.001)})
 }
+
+// Charge only the actual curved outer segments, not the straight chords or inner cutouts.
+export function outerCurveLength(result:ContourResult|null){return result?.ok?result.outline.reduce((sum,s)=>sum+(s.r&&s.theta?s.r*Math.abs(s.theta):0),0):0}

@@ -1,3 +1,10 @@
+import {disableOwnerPush} from './OwnerPush'
+import {qrAmount} from './paymentQr'
+import {qrMarkup} from './qrMarkup'
+import OwnerNotifications from './OwnerNotifications'
+import OwnerReminders from './OwnerReminders'
+import {useCompanyDocuments,CompanyDocumentsPanel} from './CompanyDocumentsView'
+import {documentHeader,customerFooter,watermarkCss} from './companyDocuments'
 import {transportTotal} from './transport'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { useCloud, supabase } from './cloud'
@@ -7,14 +14,14 @@ import { StaffManager, JobAssignment, type JobPayload } from './Staff'
 import OwnerCalendar from './OwnerCalendar'
 import Finance from './Finance'
 import {projectBusinessCost} from './businessMath'
-import Warehouse from './Warehouse'
+import Warehouse from './WarehouseView'
 import StockAlertButton from './StockAlertButton'
 import {stockAlerts} from './stockAlerts'
 import {includesDemand,warehouseFromCatalog,type StockRow,type WarehouseData} from './warehouse'
 import ObjectFinance from './ObjectFinance'
 import {inventoryAdjustment,actualMaterialCost,movements,reservations} from './stockMovement'
 import {roomNeeds,consumableCostNeeds,type ObjectCosts,type CostNeed} from './objectCost'
-import Consumables from './Consumables'
+import Consumables from './ConsumablesView'
 import {rulesFromCatalog,automaticNeeds,manualNeeds,LED_ID,type Consumable,type ConsumableNeed} from './consumables'
 import {reviseDeposit,assignDepositDate,kyivDay,type MoneyPart,type CashRow} from './financeMath'
 import type {PayrollEstimate} from './payrollMath'
@@ -22,11 +29,11 @@ import { consolidateMaterials, type InstallerMaterial } from './installerMateria
 import RoomComponents from './RoomComponents'
 import NumericInput from './NumericInput'
 import { metresToCm, cmToMetres, formatCm } from './measurementUnits'
-import { solveMeasuredPolygon, solveReferencePolygon, previewReference, fitDrawing, rectangleDrawing, type GeometryResult, type ReferenceResult } from './measuredGeometry'
-import { buildContour, contourDrawing, containsContourPoint, hasFeatures, type Features, type ContourResult, type Cutout } from './contourFeatures'
+import { measurementTolerance, suggestMissingDiagonals, solveOrthogonalPolygon, solveMeasuredPolygon, solveReferencePolygon, previewReference, fitDrawing, rectangleDrawing, type GeometryResult, type ReferenceResult } from './measuredGeometry'
+import { outerCurveLength, buildContour, contourDrawing, containsContourPoint, hasFeatures, type Features, type ContourResult, type Cutout } from './contourFeatures'
 
 import { activeStatuses, localDate, projectDate, payment, archive, restore, matchesDate, calendarDays, shiftMonth, type Workflow } from './projectWorkflow'
-import { categories, categoryOf, effectiveCatalog, newPricing, newSelection, calculate, snapshot, stockPlan, num, type DetailedPriceRow, type CatalogCategory, type CatalogItem, type RoomPricing, type Unit } from './pricing'
+import { categories, categoryOf, effectiveCatalog, newPricing, newSelection, calculate, clientComponentName, clientLength, clientLighting, snapshot, stockPlan, num, type DetailedPriceRow, type CatalogCategory, type CatalogItem, type RoomPricing, type Unit } from './pricing'
 import {
   Plus, Search, ChevronRight, House, ClipboardList, Layers3, Settings,
   X, ArrowLeft, Trash2, Ruler, RotateCcw, MapPin, Navigation, ImagePlus, Pencil, Sparkles, Download, Archive, CalendarDays, Warehouse as WarehouseIcon
@@ -75,8 +82,12 @@ type Room = {
   sides: Side[]
   vertices?: Point[]
   geometryMode?: 'sketch' | 'measured'
+  measurementToleranceCm?: string
+  rightAngles?: boolean
+  geometryConfirmed?: string
   reference0?: Record<string,string>
   contourFeatures?: Features
+  curvePrice?: string
   diagonals?: Record<string, string>
   overallWidth?: string
   overallHeight?: string
@@ -172,7 +183,8 @@ function sketchPoints(room: Room): Point[] {
 }
 function measuredGeometry(room: Room): GeometryResult | ReferenceResult {
   const cached=geometryCache.get(room); if(cached)return cached
-  const result=room.reference0 ? solveReferencePolygon(room.sides.map(s=>s.length),room.reference0,room.diagonals||{},sketchPoints(room)) : solveMeasuredPolygon(room.sides.map(s=>s.length),room.diagonals||{},sketchPoints(room))
+  const args=[room.sides.map(s=>s.length),room.diagonals||{},sketchPoints(room),measurementTolerance(room.measurementToleranceCm)] as const
+  const result=room.reference0 ? solveReferencePolygon(args[0],room.reference0,args[1],args[2],args[3]) : room.rightAngles ? solveOrthogonalPolygon(...args) : solveMeasuredPolygon(...args)
   geometryCache.set(room,result);return result
 }
 const featureCache = new WeakMap<Room, ContourResult>()
@@ -220,20 +232,22 @@ function referenceSvg(room:Room,pts:Point[]):string {
   const p=referenceDrawing(room,pts);if(!p)return ''
   return pts.map(v=>`<line x1="${p.x}" y1="${p.y}" x2="${v.x}" y2="${v.y}" stroke="#1671ac" stroke-width="0.8" stroke-dasharray="4 4"/>`).join('')+`<circle cx="${p.x}" cy="${p.y}" r="4" fill="#c00000"/><text x="${p.x+7}" y="${p.y-6}" fill="#c00000" font-size="15" font-weight="bold">0</text>`
 }
+function geometrySignature(r:Room){return JSON.stringify([r.shape,r.length,r.width,r.sides.map(s=>s.length),sketchPoints(r),Object.entries(r.diagonals||{}).sort(),Object.entries(r.reference0||{}).sort(),r.measurementToleranceCm||'0.5',!!r.rightAngles])}
+function needsGeometryConfirmation(r:Room){if(r.shape!=='polygon'||r.geometryMode!=='measured')return false;const g=measuredGeometry(r);return g.ok&&(!!r.rightAngles||g.maxError>1e-6)&&r.geometryConfirmed!==geometrySignature(r)}
 function unverifiedMeasuredRooms(project: Project): Room[] {
-  return project.rooms.filter(r=>(r.shape==='polygon'&&(r.geometryMode==='measured'&&!measuredGeometry(r).ok||!!r.reference0&&(r.geometryMode!=='measured'||!measuredGeometry(r).ok)))||(roomHasFeatures(r)&&!featureResult(r)?.ok))
+  return project.rooms.filter(r=>rectangleMismatch(r)||needsGeometryConfirmation(r)||(r.shape==='polygon'&&(r.geometryMode==='measured'&&!measuredGeometry(r).ok||!!r.reference0&&(r.geometryMode!=='measured'||!measuredGeometry(r).ok)))||(roomHasFeatures(r)&&!featureResult(r)?.ok))
 }
 function rectangleMismatch(room: Room): boolean {
   if(room.shape!=='rectangle'||!(Number(room.length)>0)||!(Number(room.width)>0))return false
   const expected=Math.hypot(Number(room.length),Number(room.width))
-  return ['A-C','B-D'].some(k=>{const n=Number(room.diagonals?.[k]);return n>0&&Math.abs(n-expected)>0.005000001})
+  return ['A-C','B-D'].some(k=>{const n=Number(room.diagonals?.[k]);return n>0&&Math.abs(n-expected)>measurementTolerance(room.measurementToleranceCm)+1e-9})
 }
 function geometryNote(room:Room):string {
   const f=featureResult(room);if(f&&!f.ok)return `УВАГА: ${f.reason}`;
   if(room.shape==='rectangle')return rectangleMismatch(room)?'УВАГА: діагоналі не відповідають прямокутнику. Перевір заміри або обери складну форму.':!(Number(room.length)>0&&Number(room.width)>0)?'Ескіз: не всі розміри внесено.':''
   if(room.geometryMode!=='measured')return 'Ескіз: пропорції за замірами не перевірені.'
   const result=measuredGeometry(room)
-  return result.ok?'':`УВАГА: контур не підтверджено. ${result.reason}`
+  return result.ok?(result.maxError>1e-6?`Контур узгоджено в межах допуску: максимальна розбіжність ${(result.maxError*100).toFixed(2)} см. Наведені заміри — вихідні.`:''):`УВАГА: контур не підтверджено. ${result.reason}`
 }
 const defaultComponents = () => ({
   ceiling: 'fabric' as const,
@@ -320,6 +334,8 @@ export default function App() {
   const [projects, setProjects] = useState<Project[]>(readProjects)
   const [catalog, setCatalog] = useState<CatalogItem[]>(readCatalog)
   const availableCatalog = useMemo(() => effectiveCatalog(catalog), [catalog])
+  const defaultCurvePrice=availableCatalog.find(v=>v.id==='standard-profile')?.curvePrice??'500'
+  function curveCharge(room:Room){const length=outerCurveLength(featureResult(room)),price=num(room.curvePrice);return {length,price,amount:length*price}}
   const consumableRules=useMemo(()=>rulesFromCatalog(catalog),[catalog])
   const [consumablesPage,setConsumablesPage]=useState(false)
   function saveConsumables(rules:Consumable[]){setCatalog(items=>effectiveCatalog(items).map(item=>item.id==='standard-profile'?{...item,consumables:rules}:item))}
@@ -364,6 +380,8 @@ export default function App() {
   const [estimateReturnToCreate, setEstimateReturnToCreate] = useState(false)
   const [discountOpen, setDiscountOpen] = useState(false)
   const discountPercent = estimateProject?.discountPercent || '0'
+  const discountAmount = estimateProject?.discountAmount || ''
+  const discountMode = estimateProject?.discountMode || 'percent'
   const roundedEstimate = !!estimateProject?.roundedEstimate
 
   const [networkOnline, setNetworkOnline] = useState(navigator.onLine)
@@ -377,7 +395,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.58-hotfix.1')
+        setUpdateAvailable(event.data.version !== '0.7.59')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -433,6 +451,25 @@ export default function App() {
       }
       return { project_id: p.id, payload, balance: Math.round(info.balance*100)/100, total: info.total, final: Math.round(info.final*100)/100 }
     })
+  const companyDocs=useCompanyDocuments(cloud.session?.user.id)
+  const [companySettingsOpen,setCompanySettingsOpen]=useState(false)
+  const [qrEnabled,setQrEnabled]=useState(false)
+  const [qrMode,setQrMode]=useState<'balance'|'total'|'custom'>('balance')
+  const [qrCustom,setQrCustom]=useState('')
+  const [paymentOverride,setPaymentOverride]=useState<boolean|null>(null)
+  const [socialOverride,setSocialOverride]=useState<boolean|null>(null)
+  useEffect(()=>{setPaymentOverride(null);setSocialOverride(null);setQrEnabled(false);setQrMode('balance');setQrCustom('')},[estimateProject?.id,cloud.session?.user.id])
+  useEffect(()=>{setCompanySettingsOpen(false)},[cloud.session?.user.id])
+  const documentProfile=companyDocs.profile
+  const showPayment=paymentOverride??documentProfile.paymentEnabled
+  const showSocial=socialOverride??documentProfile.socialEnabled
+  function verifyDocumentSettings(){return companyDocs.ready||confirm('Налаштування компанії недоступні. Створити документ без логотипа та реквізитів?')}
+  function brandHtml(html:string,client:boolean,format:'pdf'|'jpeg'='pdf',qr=''){
+    let result=html.replace('<body>','<body>'+documentHeader(documentProfile))
+    if(client)result=result.replace('</body>',customerFooter(documentProfile,showPayment,showSocial,qr)+'</body>')
+    if(format==='pdf'&&companyDocs.watermark){result=result.replace('</style>',watermarkCss(companyDocs.watermark)+'</style>')}
+    return result
+  }
   async function submitCloudLogin(e: React.FormEvent) {
     e.preventDefault(); setLoginBusy(true); setLoginError('')
     try { await cloud.login(loginEmail, loginPassword); setLoginPassword(''); setLoginOpen(false) }
@@ -457,11 +494,11 @@ export default function App() {
   const debts = unpaidProjects.reduce((sum,p)=>sum+projectPayment(p).balance,0)
   function navigateProjects(view:'active'|'archive'|'calendar') {
     if(creating && (client.trim()||phone.trim()||address.trim()||city.trim()||roomName.trim()||rooms.length) && !confirm('Вийти зі створення об’єкта? Незбережена чернетка буде втрачена.'))return
-    setOwnerPage(null);setProjectView(view);setCatalogPage(false);setCreating(false);setEstimateProject(null);setActive(null);setActiveRoomId(null);setQuery('')
+    setOwnerPage(null);setProjectView(view);setCatalogPage(false);setCreating(false);setEstimateProject(null);setFinanceProjectId(null);setActive(null);setActiveRoomId(null);setQuery('')
   }
   function navigateOwner(page:'staff'|'mounts'|'finance'|'warehouse'|'payroll') {
     if(creating && (client.trim()||phone.trim()||address.trim()||city.trim()||roomName.trim()||rooms.length) && !confirm('Вийти зі створення об’єкта? Незбережена чернетка буде втрачена.'))return
-    setOwnerPage(page);setCatalogPage(false);setCreating(false);setEstimateProject(null);setActive(null);setActiveRoomId(null);setQuery('');if(page==='warehouse')setWarehouseTarget(v=>({tab:'need',project:'all',nonce:v.nonce+1}));return true
+    setOwnerPage(page);setCatalogPage(false);setCreating(false);setEstimateProject(null);setFinanceProjectId(null);setActive(null);setActiveRoomId(null);setQuery('');if(page==='warehouse')setWarehouseTarget(v=>({tab:'need',project:'all',nonce:v.nonce+1}));return true
   }
   function openFinanceProject(id:string) {
     const p=projects.find(p=>p.id===id);if(!p){alert('Об’єкта немає у локальних даних. Синхронізуй програму.');return}
@@ -522,7 +559,7 @@ export default function App() {
     setProjects(prev => [p, ...prev])
     setCreating(false)
     resetForm()
-    setActive(p)
+    setFinanceProjectId(null);setActive(p)
   }
 
   function syncProject(updated: Project) {
@@ -540,7 +577,7 @@ export default function App() {
     const removed = await supabase.from('ceiling_jobs').delete().eq('owner_id',cloud.session.user.id).eq('project_id',id)
     if (removed.error) { alert('Не вдалося відкликати завдання: '+removed.error.message); return }
     setProjects(prev => prev.filter(p => p.id !== id))
-    setActive(null)
+    setFinanceProjectId(null);setActive(null)
     setActiveRoomId(null)
   }
 
@@ -628,7 +665,7 @@ export default function App() {
     if (!active) return
     const updated = {
       ...active,
-      rooms: active.rooms.map(r => r.id === roomId ? { ...r, ...patch } : r)
+      rooms: active.rooms.map(r => r.id === roomId ? { ...r, ...patch, ...(patch.contourFeatures&&(patch.contourFeatures.rounds?.length||patch.contourFeatures.arcs?.length)&&r.curvePrice===undefined&&patch.curvePrice===undefined?{curvePrice:defaultCurvePrice}:{}) } : r)
     }
     syncProject(updated)
   }
@@ -765,9 +802,10 @@ export default function App() {
     return { area, perimeter, fabric, profile: fly + ud, fly, ud, corners, standardCorners, flyCornersCost, udCornersCost, sk, skDetails, fn27, fn27Power, fn27Grilles, flyPower, flyGrilles, insert, catalogItems, catalogItemsTotal, profileLength: enteredFlyLength + enteredUdLength, insertLength: Number(c.insertLength || 0), total: fabric + insert + fly + ud + corners + sk + fn27 + fn27Power + fn27Grilles + flyPower + flyGrilles + catalogItemsTotal }
   }
 
-  function estimateRows(project: Project) {
+  function estimateRows(project: Project, clientLabels=false) {
     return project.rooms.map(room => {
-      if(room.pricing){const e=calculate(room.pricing,roomArea(room)||0,roomPerimeter(room)||0);return {room,rows:e.rows,detailedRows:e.detailedRows,total:e.total}}
+      const curve=curveCharge(room),curveRow={label:'Заокруглення',quantity:curve.length,unit:'м',unitPrice:curve.price,amount:curve.amount}
+      if(room.pricing){const e=calculate(room.pricing,roomArea(room)||0,roomPerimeter(room)||0,clientLabels);return {room,rows:[...e.rows,...(curve.amount>0?[{label:`Заокруглення (${formatNumber(curve.length)} м)`,amount:curve.amount}]:[])],detailedRows:[...e.detailedRows,...(curve.amount>0?[curveRow]:[])],total:e.total+curve.amount}}
       const e = componentEstimate(room)
       const rows: { label: string; amount: number }[] = []
       if (e.fabric > 0) rows.push({ label: `Полотно MSD Premium (${formatNumber(e.area)} м²)`, amount: e.fabric })
@@ -789,18 +827,19 @@ export default function App() {
       const detail = (label:string, quantity:number, unit:string, unitPrice:number, amount=quantity*unitPrice) => {if(amount>0)detailedRows.push({label,quantity,unit,unitPrice,amount})}
       detail('Полотно MSD Premium',e.area,'м²',700,e.fabric)
       detail(`Декоративна вставка (${c.insertColor==='black'?'чорна':'біла'})`,e.insertLength,'м',100,e.insert)
-      detail(`ALUTAT FLY (монтаж ${formatNumber(num(c.flyLength))} м)`,Math.ceil(num(c.flyLength)/2)*2,'м',1200,e.fly)
+      detail(clientLabels?`Парящий FLY, довжина ${clientLength(num(c.flyLength))}`:`ALUTAT FLY (монтаж ${formatNumber(num(c.flyLength))} м)`,Math.ceil(num(c.flyLength)/2)*2,'м',1200,e.fly)
       detail('Кути FLY',num(c.flyCorners),'шт.',500,e.flyCornersCost)
       detail('Блоки живлення FLY',num(c.flyPower),'шт.',1000,e.flyPower)
       detail('Магнітні решітки FLY',num(c.flyGrilles),'шт.',900,e.flyGrilles)
-      detail('Тіньовий профіль UD',num(c.udLength),'м',500,e.ud)
+      detail(clientLabels?`Тіньовий UD, довжина ${clientLength(num(c.udLength))}`:'Тіньовий профіль UD',num(c.udLength),'м',500,e.ud)
       detail('Кути UD',num(c.udCorners),'шт.',400,e.udCornersCost)
       detail('Додаткові кути стандартного профілю',Math.max(0,Number(c.standardCorners || 4)-4),'шт.',400,e.standardCorners)
-      e.skDetails.filter(item=>item.total>0).forEach((item,i)=>detail(`Карниз SK 3.0 №${i+1} (${item.color==='white'?'білий':'чорний'}, ${formatNumber(num(item.length))} м) та аксесуари`,1,'компл.',item.total))
-      detail(`LED-профіль FN-27 (монтаж ${formatNumber(num(c.fn27Length))} м)`,Math.ceil(num(c.fn27Length)/2)*2,'м',2100,e.fn27)
+      e.skDetails.filter(item=>item.total>0).forEach((item,i)=>detail(clientLabels?`Карниз ALUTAT 3.0 №${i+1}, довжина ${clientLength(num(item.length))}, ${item.color==='white'?'білий':'чорний'}, ${clientLighting(item.ledEnabled??num(item.ledLength)>0,item.ledColor)} та аксесуари`:`Карниз SK 3.0 №${i+1} (${item.color==='white'?'білий':'чорний'}, ${formatNumber(num(item.length))} м) та аксесуари`,1,'компл.',item.total))
+      detail(clientLabels?`Світлова лінія FN-27, довжина ${clientLength(num(c.fn27Length))}`:`LED-профіль FN-27 (монтаж ${formatNumber(num(c.fn27Length))} м)`,Math.ceil(num(c.fn27Length)/2)*2,'м',2100,e.fn27)
       detail('Блоки живлення FN-27',num(c.fn27Power),'шт.',1000,e.fn27Power)
       detail('Магнітні решітки FN-27',num(c.fn27Grilles),'шт.',900,e.fn27Grilles)
-      e.catalogItems.forEach(item=>detail(item.name,Number(item.quantity||0),item.unit,Number(item.price||0)))
+      e.catalogItems.forEach(item=>detail(clientLabels?clientComponentName(item.catalogId,item.name)+(item.unit==='м'?', довжина '+clientLength(num(item.quantity)):''):item.name,Number(item.quantity||0),item.unit,Number(item.price||0)))
+      if(curve.amount>0){rows.push({label:`Заокруглення (${formatNumber(curve.length)} м)`,amount:curve.amount});detailedRows.push(curveRow)}
       return { room, rows, detailedRows, total: rows.reduce((sum, row) => sum + row.amount, 0) }
     })
   }
@@ -832,9 +871,9 @@ export default function App() {
     setDiscountOpen(false)
   }
 
-  function updateEstimateTerms(percent:string,rounded:boolean) {
+  function updateEstimateTerms(percent:string,rounded:boolean,mode:'percent'|'amount'=discountMode,fixed:string=discountAmount) {
     if(!estimateProject)return
-    const updated={...estimateProject,discountPercent:percent,roundedEstimate:rounded}
+    const updated={...estimateProject,discountPercent:percent,discountMode:mode,discountAmount:fixed,roundedEstimate:rounded}
     setEstimateProject(updated)
     if(updated.id!=='Чернетка'){setProjects(prev=>prev.map(p=>p.id===updated.id?updated:p));setActive(prev=>prev?.id===updated.id?updated:prev)}
   }
@@ -847,20 +886,21 @@ export default function App() {
 
   function exportEstimate(format: 'pdf' | 'jpeg', detailed = false) {
     if (!estimateProject) return
+    if(!verifyDocumentSettings())return
     if(unverifiedMeasuredRooms(estimateProject).length){alert('Перевір геометрію стель перед друком кошторису.');return}
     if (missingBounds(estimateProject)) { alert('Введи габаритну ширину й висоту в усіх кімнатах, де вибрано «По габаритах».'); return }
-    const sections = estimateRows(estimateProject)
+    const sections = estimateRows(estimateProject,detailed)
     const base = sections.reduce((sum, section) => sum + section.total, 0)
-    const discounted = base * (1 - Math.min(100,num(discountPercent)) / 100)
-    const total = roundedEstimate ? Math.floor(discounted / 100) * 100 : Math.round(discounted)
+    const {total,discount,discountLabel} = payment(base,estimateProject)
     const deposit = num(estimateProject.deposit)
     const final = payment(base,estimateProject).final
     const balance = Math.max(0, total - deposit - final)
+    let qr='';if(qrEnabled&&showPayment&&format!=='pdf'){alert('QR доступний у PDF. Вибери PDF для документа з QR.');return}if(qrEnabled&&showPayment){try{qr=qrMarkup(documentProfile,qrAmount(qrMode,total,balance,qrCustom))}catch(e){alert(e instanceof Error?e.message:String(e));return}}
     const moneyText = (n: number) => `${Math.round(n).toLocaleString('uk-UA')} грн`
     const filename = exportName(estimateProject, detailed ? 'Детальний кошторис' : 'Кошторис по кімнатах')
     const preciseMoney = (n:number) => `${n.toLocaleString('uk-UA',{maximumFractionDigits:2})} грн`
     const rowsHtml = sections.map(section => `<section class="room"><h2>${escapeHtml(section.room.name)}</h2><table>${detailed ? '<thead><tr><th>Найменування</th><th>Кількість</th><th>Ціна за од.</th><th>Сума</th></tr></thead>' : ''}<tbody>${detailed ? section.detailedRows.map(row => `<tr><td>${escapeHtml(row.label)}</td><td>${row.quantity.toLocaleString('uk-UA',{maximumFractionDigits:3})} ${escapeHtml(row.unit)}</td><td>${preciseMoney(row.unitPrice)}</td><td>${preciseMoney(row.amount)}</td></tr>`).join('') : section.rows.map(row => `<tr><td>${escapeHtml(row.label)}</td><td>${moneyText(row.amount)}</td></tr>`).join('')}<tr class="subtotal"><td colspan="${detailed?3:1}">Разом за кімнату</td><td>${detailed?preciseMoney(section.total):moneyText(section.total)}</td></tr></tbody></table></section>`).join('')
-    const html = `<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${escapeHtml(filename)}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#202a33;background:#fff;padding:32px;max-width:900px;margin:auto}h1{font-size:28px;margin:0 0 8px}p{color:#596675;margin:4px 0 24px}.room{margin:22px 0;page-break-inside:auto}tr{break-inside:avoid}thead{display:table-header-group}h2{font-size:19px;border-bottom:2px solid #e4a900;padding-bottom:8px}table{width:100%;border-collapse:collapse}th{text-align:left;background:#f5f7f9;padding:8px 4px}th:not(:first-child),td:not(:first-child){text-align:right;white-space:nowrap}td{padding:9px 4px;border-bottom:1px solid #e4e8ec}td:last-child{text-align:right;white-space:nowrap;font-weight:600}.subtotal td{font-weight:700;background:#f5f7f9}.total{margin-top:26px;padding:18px;background:#f5f7f9;font-size:24px;font-weight:700;text-align:right}.discount{text-align:right;color:#596675}@media print{body{padding:0}}</style></head><body><h1>${detailed?'Детальний кошторис':'Кошторис'} · НСК — Натяжні Стелі Коломия</h1><small>CEILING DESIGNER PRO</small><p>Замовник: ${escapeHtml(estimateProject.client || '—')} · Телефон: ${escapeHtml(estimateProject.phone || '—')}<br>Об’єкт: ${escapeHtml(estimateProject.address || '—')}<br>Дата заміру: ${formatMeasurementDate(estimateProject.measurementDate)}</p>${rowsHtml}${Number(discountPercent)>0 ? `<p class="discount">Знижка ${discountPercent}%: −${moneyText(base-discounted)}</p>` : ''}<div class="total">Вартість замовлення: ${moneyText(total)}<br><small>Завдаток: ${moneyText(deposit)}<br>${final>0?`Остаточна оплата: ${moneyText(final)}<br>`:''}Залишок до оплати: ${moneyText(balance)}</small></div></body></html>`
+    const html = brandHtml(`<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${escapeHtml(filename)}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#202a33;background:#fff;padding:32px;max-width:900px;margin:auto}h1{font-size:28px;margin:0 0 8px}p{color:#596675;margin:4px 0 24px}.room{margin:22px 0;page-break-inside:auto}tr{break-inside:avoid}thead{display:table-header-group}h2{font-size:19px;border-bottom:2px solid #e4a900;padding-bottom:8px}table{width:100%;border-collapse:collapse}th{text-align:left;background:#f5f7f9;padding:8px 4px}th:not(:first-child),td:not(:first-child){text-align:right;white-space:nowrap}td{padding:9px 4px;border-bottom:1px solid #e4e8ec}td:last-child{text-align:right;white-space:nowrap;font-weight:600}.subtotal td{font-weight:700;background:#f5f7f9}.total{margin-top:26px;padding:18px;background:#f5f7f9;font-size:24px;font-weight:700;text-align:right}.discount{text-align:right;color:#596675}@media print{body{padding:0}}</style></head><body><h1>${detailed?'Детальний кошторис':'Кошторис'}</h1><small>CEILING DESIGNER PRO</small><p>Замовник: ${escapeHtml(estimateProject.client || '—')} · Телефон: ${escapeHtml(estimateProject.phone || '—')}<br>Об’єкт: ${escapeHtml(estimateProject.address || '—')}<br>Дата заміру: ${formatMeasurementDate(estimateProject.measurementDate)}</p>${rowsHtml}${discount>0 ? `<p class="discount">${discountLabel}: −${moneyText(discount)}</p>` : ''}<div class="total">Вартість замовлення: ${moneyText(total)}<br><small>Завдаток: ${moneyText(deposit)}<br>${final>0?`Остаточна оплата: ${moneyText(final)}<br>`:''}Залишок до оплати: ${moneyText(balance)}</small></div></body></html>`,true,format,qr)
     if (format === 'pdf') {
       const win = window.open('', '_blank')
       if (!win) { alert('Дозволь спливаючі вікна для збереження PDF.'); return }
@@ -890,7 +930,7 @@ export default function App() {
   const ceilingCountPrintCss = `
     .ceiling-count{margin:14px 0 0;color:#087a29;font-size:22px;font-weight:700;line-height:1.25;text-align:center;break-inside:avoid;page-break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     body.pdf-paginated{width:180mm;max-width:none;margin:0 auto;padding:0}
-    .pdf-print-page{box-sizing:border-box;width:180mm;min-height:266mm;display:flex;flex-direction:column;break-after:page;page-break-after:always}
+    .pdf-print-page{box-sizing:border-box;width:180mm;min-height:${documentProfile.logo?254:266}mm;display:flex;flex-direction:column;break-after:page;page-break-after:always}
     .pdf-print-page:last-child{break-after:auto;page-break-after:auto}
     .pdf-print-content{display:flow-root;flex:0 0 auto}
     .pdf-print-content .sheet{break-after:auto;page-break-after:auto}
@@ -910,7 +950,7 @@ export default function App() {
     var last=nodes[nodes.length-1], before=nodes[nodes.length-2];
     if(last&&last.classList.contains('pdf-signature')&&before&&before.classList.contains('room')){before.appendChild(last);nodes.pop();}
     body.classList.add('pdf-paginated');
-    var page,content,hasSheet=false,limit=266*96/25.4;
+    var page,content,hasSheet=false,limit=${documentProfile.logo?254:266}*96/25.4;
     function newPage(){page=document.createElement('div');page.className='pdf-print-page';content=document.createElement('div');content.className='pdf-print-content';page.appendChild(content);body.appendChild(page);hasSheet=false;}
     function height(){return content.getBoundingClientRect().height;}
     function add(node){var had=content.children.length>0;content.appendChild(node);if(had&&height()>limit){node.remove();newPage();content.appendChild(node);} }
@@ -938,6 +978,7 @@ export default function App() {
 
 
   function exportCuttingPlan() {
+    if(!verifyDocumentSettings())return
     const project = active || estimateProject
     if (!project) return
     const invalid=unverifiedMeasuredRooms(project)
@@ -959,7 +1000,7 @@ export default function App() {
       const special = room.pricing ? room.pricing.items.some(v=>['alutat-fly','shadow-ud'].includes(v.item.id)&&num(v.quantity)>0) : !!(c && (((c.flyEnabled??c.profile==='fly')&&num(c.flyLength||c.profileLength)>0)||((c.udEnabled??c.profile==='ud')&&num(c.udLength||c.profileLength)>0)))
       return `<section class="sheet"><div class="sheet-head"><div><p class="sheet-object">Об’єкт: ${esc(projectObjectName(project))}</p><h2>Полотно: ${esc(room.canvasNumber || `№${index + 1}`)}</h2><p>${esc(room.name || `Приміщення ${index + 1}`)}</p></div><div class="sheet-number">№ ${index + 1}<div style="font-size:9px">CEILING DESIGNER PRO</div></div></div>${drawing}<div class="measurements">${note?`<p style="color:#9b5600;font-weight:bold">${esc(note)}</p>`:''}<h3>Розміри сторін</h3><div class="side-grid">${(room.shape === 'rectangle' ? [`AB = ${fmt(room.width)}`, `BC = ${fmt(room.length)}`, `CD = ${fmt(room.width)}`, `DA = ${fmt(room.length)}`] : orderedSides.map((side, i) => `${String.fromCharCode(65+i)}${String.fromCharCode(65+((i+1)%orderedSides.length))} = ${fmt(side.length)}`)).map(item => `<div>${esc(item)}</div>`).join('')}</div>${diagonals ? `<p class="diagonals">Діагоналі: ${esc(diagonals)}</p>` : ''}${referenceMeasurements(room).length?`<p class="diagonals"><b>Від точки 0:</b> ${esc(referenceMeasurements(room).map(v=>`${v.label} = ${fmt(v.length)}`).join(' · '))}</p>`:''}${overall?`<p class="diagonals">${esc(overall)}</p>`:''}${featureTexts(room).map(t=>`<p class="diagonals">${esc(t)}</p>`).join('')}${special?'<p class="special-cut">ЧОРНИЙ ГАРПУН, СПЕЦРОЗКРІЙ</p>':''}${index===project.rooms.length-1?ceilingCountHtml(project.rooms.length):''}</div></section>`
     }).join('')
-    const html = `<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${esc(exportName(project,'Розкрій'))}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;padding:22px}.header{border-bottom:2px solid #111;padding-bottom:14px;margin-bottom:18px}.header h1{font-size:25px;margin:0 0 10px}.header p{font-size:17px;margin:4px 0}.sheet{page-break-after:always;break-after:page;min-height:0;padding:8px 0;page-break-inside:avoid;break-inside:avoid}.sheet:last-child{page-break-after:auto;break-after:auto}.sheet-head{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #aaa;padding-bottom:8px}.sheet-head h2{font-size:23px;margin:0 0 5px}.sheet-head p{margin:0;color:#444}.sheet-head .sheet-object{font-size:19px;font-weight:bold;color:#111;margin:0 0 6px}.sheet-number{font-size:25px;font-weight:bold}.drawing{display:block;width:100%;height:340px;margin:12px auto 8px}.measurements{margin-top:10px}.measurements h3{font-size:18px;margin-bottom:12px}.side-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}.side-grid div{border:1px solid #bbb;padding:6px;font-size:15px;font-weight:bold}.diagonals{margin-top:7px;font-size:14px}.special-cut{margin:10px 0 0;color:#c00000;font-size:24px;font-weight:900;line-height:1.15;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:A4;margin:15mm}@media print{body{padding:0}.sheet{min-height:0;page-break-inside:avoid;break-inside:avoid}.sheet:last-child{page-break-after:auto;break-after:auto}}${ceilingCountPrintCss}</style></head><body><header class="header"><h1>Креслення для закрійника</h1><p><b>Об’єкт:</b> ${esc(projectObjectName(project))}</p><p><b>Телефон:</b> ${esc(project.phone || '—')}</p></header>${roomPages || '<p>У цьому об’єкті немає полотен.</p>'+ceilingCountHtml(0)}${ceilingCountPagination}</body></html>`
+    const html = brandHtml(`<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${esc(exportName(project,'Розкрій'))}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;padding:22px}.header{border-bottom:2px solid #111;padding-bottom:14px;margin-bottom:18px}.header h1{font-size:25px;margin:0 0 10px}.header p{font-size:17px;margin:4px 0}.sheet{page-break-after:always;break-after:page;min-height:0;padding:8px 0;page-break-inside:avoid;break-inside:avoid}.sheet:last-child{page-break-after:auto;break-after:auto}.sheet-head{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #aaa;padding-bottom:8px}.sheet-head h2{font-size:23px;margin:0 0 5px}.sheet-head p{margin:0;color:#444}.sheet-head .sheet-object{font-size:19px;font-weight:bold;color:#111;margin:0 0 6px}.sheet-number{font-size:25px;font-weight:bold}.drawing{display:block;width:100%;height:340px;margin:12px auto 8px}.measurements{margin-top:10px}.measurements h3{font-size:18px;margin-bottom:12px}.side-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}.side-grid div{border:1px solid #bbb;padding:6px;font-size:15px;font-weight:bold}.diagonals{margin-top:7px;font-size:14px}.special-cut{margin:10px 0 0;color:#c00000;font-size:24px;font-weight:900;line-height:1.15;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:A4;margin:15mm}@media print{body{padding:0}.sheet{min-height:0;page-break-inside:avoid;break-inside:avoid}.sheet:last-child{page-break-after:auto;break-after:auto}}${ceilingCountPrintCss}</style></head><body><header class="header"><h1>Креслення для закрійника</h1><p><b>Об’єкт:</b> ${esc(projectObjectName(project))}</p><p><b>Телефон:</b> ${esc(project.phone || '—')}</p></header>${roomPages || '<p>У цьому об’єкті немає полотен.</p>'+ceilingCountHtml(0)}${ceilingCountPagination}</body></html>`,false)
     const win = window.open('', '_blank')
     if (!win) { alert('Дозволь спливаючі вікна, щоб відкрити креслення та зберегти його в PDF.'); return }
     win.document.open()
@@ -1023,13 +1064,14 @@ export default function App() {
     return {rows,summaryHtml,mapUrl,payload,warningsHtml}
   }
   function exportWorkerTask() {
+    if(!verifyDocumentSettings())return
     const project=active
     if(!project)return
     const invalid=unverifiedMeasuredRooms(project)
     if(invalid.length){alert('Перевір геометрію перед друком: '+invalid.map(r=>r.name).join(', '));return}
     const esc=escapeHtml
     const {rows,summaryHtml,mapUrl,warningsHtml}=buildWorkerTask(project)
-    const html = `<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${esc(exportName(project,'Монтаж'))}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#202a33;padding:28px;max-width:900px;margin:auto}h1{font-size:26px;margin:0 0 14px}h2{font-size:19px;border-bottom:2px solid #e4a900;padding-bottom:7px;margin-top:24px}p{margin:7px 0}ul{padding-left:22px}li{padding:5px 0;font-size:16px}.roomgrid{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:14px;align-items:start}.mini{width:100%;max-height:145px;border:1px solid #d8dee5;border-radius:6px;background:#fff}.map{display:inline-block;margin-top:10px;padding:10px 14px;background:#eef3f8;border-radius:6px;color:#174c83;text-decoration:none;font-weight:bold}.room{page-break-inside:avoid} @page{size:A4;margin:15mm}@media print{body{padding:0}.roomgrid{grid-template-columns:minmax(0,1fr) 190px}.mini{max-height:130px}}${ceilingCountPrintCss}</style></head><body><h1>Завдання монтажникам <small style="font-size:11px">CEILING DESIGNER PRO</small></h1><p><b>Об'єкт:</b> ${esc(projectObjectName(project))}</p><p><b>Замовник:</b> ${esc(project.client || '—')}</p><p><b>Телефон:</b> ${esc(project.phone || '—')}</p><p><b>Адреса:</b> ${esc(project.address || 'Не вказана')}</p>${mapUrl ? `<a class="map" href="${mapUrl}">Відкрити маршрут у Google Maps</a>` : ''}${warningsHtml}<section><h2>ЩО ВЗЯТИ НА ОБ’ЄКТ</h2><ul>${summaryHtml || '<li>Комплектуючі не вказані</li>'}</ul></section>${rows || ceilingCountHtml(0)}<p class="pdf-signature" style="margin-top:28px;color:#667">НСК — Натяжні Стелі Коломия</p>${ceilingCountPagination}</body></html>`
+    const html = brandHtml(`<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${esc(exportName(project,'Монтаж'))}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#202a33;padding:28px;max-width:900px;margin:auto}h1{font-size:26px;margin:0 0 14px}h2{font-size:19px;border-bottom:2px solid #e4a900;padding-bottom:7px;margin-top:24px}p{margin:7px 0}ul{padding-left:22px}li{padding:5px 0;font-size:16px}.roomgrid{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:14px;align-items:start}.mini{width:100%;max-height:145px;border:1px solid #d8dee5;border-radius:6px;background:#fff}.map{display:inline-block;margin-top:10px;padding:10px 14px;background:#eef3f8;border-radius:6px;color:#174c83;text-decoration:none;font-weight:bold}.room{page-break-inside:avoid} @page{size:A4;margin:15mm}@media print{body{padding:0}.roomgrid{grid-template-columns:minmax(0,1fr) 190px}.mini{max-height:130px}}${ceilingCountPrintCss}</style></head><body><h1>Завдання монтажникам <small style="font-size:11px">CEILING DESIGNER PRO</small></h1><p><b>Об'єкт:</b> ${esc(projectObjectName(project))}</p><p><b>Замовник:</b> ${esc(project.client || '—')}</p><p><b>Телефон:</b> ${esc(project.phone || '—')}</p><p><b>Адреса:</b> ${esc(project.address || 'Не вказана')}</p>${mapUrl ? `<a class="map" href="${mapUrl}">Відкрити маршрут у Google Maps</a>` : ''}${warningsHtml}<section><h2>ЩО ВЗЯТИ НА ОБ’ЄКТ</h2><ul>${summaryHtml || '<li>Комплектуючі не вказані</li>'}</ul></section>${rows || ceilingCountHtml(0)}<p class="pdf-signature" style="margin-top:28px;color:#667">${esc(documentProfile.name)}</p>${ceilingCountPagination}</body></html>`,false)
     const win = window.open('', '_blank')
     if (!win) { alert('Дозволь спливаючі вікна, щоб сформувати PDF.'); return }
     win.document.open(); win.document.write(html); win.document.close()
@@ -1038,6 +1080,7 @@ export default function App() {
 
   function exportOverallEstimate(format: 'pdf' | 'jpeg') {
     if (!estimateProject) return
+    if(!verifyDocumentSettings())return
     if(unverifiedMeasuredRooms(estimateProject).length){alert('Перевір геометрію стель перед друком кошторису.');return}
     const sections = estimateRows(estimateProject)
     const filename = exportName(estimateProject, 'Кошторис')
@@ -1049,16 +1092,15 @@ export default function App() {
       grouped.set(label, current)
     }))
     const base = sections.reduce((sum, section) => sum + section.total, 0)
-    const percent = Math.min(100,num(discountPercent))
-    const afterDiscount = base * (1 - percent / 100)
-    const total = roundedEstimate ? Math.floor(afterDiscount / 100) * 100 : Math.round(afterDiscount)
+    const {total,discount,discountLabel} = payment(base,estimateProject)
     const deposit = num(estimateProject.deposit)
     const final = payment(base,estimateProject).final
     const balance = Math.max(0, total - deposit - final)
+    let qr='';if(qrEnabled&&showPayment&&format!=='pdf'){alert('QR доступний у PDF. Вибери PDF для документа з QR.');return}if(qrEnabled&&showPayment){try{qr=qrMarkup(documentProfile,qrAmount(qrMode,total,balance,qrCustom))}catch(e){alert(e instanceof Error?e.message:String(e));return}}
     const moneyText = (n: number) => `${Math.round(n).toLocaleString('uk-UA')} грн`
     const rowsHtml = [...grouped.values()].map(row => `<tr><td>${escapeHtml(row.label)}</td><td>${moneyText(row.amount)}</td></tr>`).join('')
     const roomsHtml = `<p>Кількість кімнат: ${estimateProject.rooms.length}</p>`
-    const html = `<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${escapeHtml(filename)}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#202a33;background:#fff;padding:32px;max-width:900px;margin:auto}h1{font-size:28px;margin:0 0 8px}p{color:#596675;margin:4px 0 18px}table{width:100%;border-collapse:collapse;margin-top:20px}td{padding:11px 5px;border-bottom:1px solid #e4e8ec}td:last-child{text-align:right;white-space:nowrap;font-weight:700}.total{margin-top:26px;padding:18px;background:#f5f7f9;font-size:23px;font-weight:700;text-align:right}.small{font-size:15px;line-height:1.7}@media print{body{padding:0}}</style></head><body><h1>Загальний кошторис об’єкта <small style="font-size:11px">CEILING DESIGNER PRO</small></h1><p>НСК — Натяжні Стелі Коломия<br>Замовник: ${escapeHtml(estimateProject.client || '—')} · Телефон: ${escapeHtml(estimateProject.phone || '—')}<br>Адреса: ${escapeHtml(estimateProject.address || '—')}<br>Дата заміру: ${formatMeasurementDate(estimateProject.measurementDate)}<br>${roomsHtml}</p><table>${rowsHtml}</table>${percent > 0 ? `<p>Знижка ${percent}%: −${moneyText(base-afterDiscount)}</p>` : ''}<div class="total">Разом за об’єкт: ${moneyText(total)}<div class="small">Завдаток: ${moneyText(deposit)}<br>${final>0?`Остаточна оплата: ${moneyText(final)}<br>`:''}Залишок до оплати: ${moneyText(balance)}</div></div></body></html>`
+    const html = brandHtml(`<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${escapeHtml(filename)}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#202a33;background:#fff;padding:32px;max-width:900px;margin:auto}h1{font-size:28px;margin:0 0 8px}p{color:#596675;margin:4px 0 18px}table{width:100%;border-collapse:collapse;margin-top:20px}td{padding:11px 5px;border-bottom:1px solid #e4e8ec}td:last-child{text-align:right;white-space:nowrap;font-weight:700}.total{margin-top:26px;padding:18px;background:#f5f7f9;font-size:23px;font-weight:700;text-align:right}.small{font-size:15px;line-height:1.7}@media print{body{padding:0}}</style></head><body><h1>Загальний кошторис об’єкта <small style="font-size:11px">CEILING DESIGNER PRO</small></h1><p>Замовник: ${escapeHtml(estimateProject.client || '—')} · Телефон: ${escapeHtml(estimateProject.phone || '—')}<br>Адреса: ${escapeHtml(estimateProject.address || '—')}<br>Дата заміру: ${formatMeasurementDate(estimateProject.measurementDate)}<br>${roomsHtml}</p><table>${rowsHtml}</table>${discount > 0 ? `<p>${discountLabel}: −${moneyText(discount)}</p>` : ''}<div class="total">Разом за об’єкт: ${moneyText(total)}<div class="small">Завдаток: ${moneyText(deposit)}<br>${final>0?`Остаточна оплата: ${moneyText(final)}<br>`:''}Залишок до оплати: ${moneyText(balance)}</div></div></body></html>`,true,format,qr)
     if (format === 'pdf') {
       const win = window.open('', '_blank')
       if (!win) { alert('Дозволь спливаючі вікна для збереження PDF.'); return }
@@ -1156,14 +1198,21 @@ export default function App() {
       {ready&&<><p className="muted">Відстані від тієї самої точки 0 до решти кутів:</p><div style={grid}>{letters.slice(2).map(field)}</div></>}
       <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button type="button" className="button primary" onClick={()=>updateRoom(room.id,{geometryMode:'measured'})}>Побудувати за точкою 0</button><button type="button" className="button secondary" onClick={()=>updateRoom(room.id,{reference0:undefined,geometryMode:'sketch'})}>Видалити точку 0</button></div><p className="muted">Звичайні діагоналі можна додавати для контролю. Якщо промінь перекритий стіною або вирізом, використовуй доступні контрольні діагоналі або звичайний режим.</p></div>
   }
+  function toleranceEditor(room:Room){return <label style={labelStyle}>Допустима похибка заміру, см<NumericInput style={inputStyle} value={room.measurementToleranceCm??'0.5'} onChange={v=>updateRoom(room.id,{measurementToleranceCm:v,geometryConfirmed:undefined})}/><small className="muted">За замовчуванням 0,5 см. Введені заміри не змінюються.</small></label>}
   function geometryEditor(room: Room) {
     const enabled=room.geometryMode==='measured', result=enabled?measuredGeometry(room):null
+    const suggestions=enabled&&result&&!result.ok&&!room.reference0&&room.sides.every(s=>Number(s.length)>0)?suggestMissingDiagonals(sketchPoints(room),room.diagonals||{}):null
     return <div style={{marginTop:14,padding:12,border:'1px solid #647586',borderRadius:10}}>
+      {toleranceEditor(room)}
+      {!room.reference0&&<label style={{display:'flex',gap:8,alignItems:'center',marginBottom:10}}><input type="checkbox" checked={!!room.rightAngles} onChange={e=>updateRoom(room.id,{rightAngles:e.target.checked,geometryConfirmed:undefined})}/>Усі кути прямі (90° або 270°) — будувати без обов'язкових діагоналей</label>}
       <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
         <button type="button" aria-pressed={!enabled} style={{...buttonStyle,background:!enabled?'#ffb900':'#405263',color:!enabled?'#18222c':'#fff'}} onClick={()=>updateRoom(room.id,{geometryMode:'sketch'})}>Ескіз вручну</button>
         <button type="button" aria-pressed={enabled} style={{...buttonStyle,background:enabled?'#ffb900':'#405263',color:enabled?'#18222c':'#fff'}} onClick={()=>updateRoom(room.id,{geometryMode:'measured'})}>Побудувати за розмірами</button>
       </div>
-      {result ? result.ok ? <p style={{color:'#60c692',marginBottom:0}}>✓ Базовий контур за замірами · площа {formatNumber(result.area)} м² · найбільша розбіжність {(result.maxError*100).toFixed(2)} см. Перевір форму візуально.</p> : <p style={{color:'#ffd27a',marginBottom:0}}>Не підтверджено: {result.reason} Поки показано вихідний ескіз, друк і публікація заблоковані.</p> : <p className="muted" style={{marginBottom:0}}>Перетягни точки приблизно за формою стелі. Внеси виміряні сторони та достатньо діагоналей, потім натисни «Побудувати за розмірами».</p>}
+      {result ? result.ok ? <p style={{color:'#60c692',marginBottom:0}}>✓ Базовий контур за замірами · площа {formatNumber(result.area)} м² · найбільша розбіжність {(result.maxError*100).toFixed(2)} см. Перевір форму візуально.</p> : <p style={{color:'#ffd27a',marginBottom:0}}>Не підтверджено: {result.reason} Поки показано вихідний ескіз, друк і публікація заблоковані.</p> : <p className="muted" style={{marginBottom:0}}>Перетягни точки за формою стелі. Внеси сторони; якщо всі кути прямі, підтвердь це прапорцем. Інакше внеси контрольні діагоналі.</p>}
+      {suggestions&&suggestions.length>0&&<div style={{marginTop:12}}><b>{room.rightAngles?'Якщо прямі кути не підтверджуються замірами:':'Для побудови виміряй ці діагоналі:'}</b><p className="muted">Запропоновано мінімальний набір для триангуляції за ескізом. Перевір, що між точками немає перешкод.</p>{suggestions.map(k=><label key={k} style={labelStyle}>{k.replace('-','–')}, см<NumericInput commitOnBlur style={inputStyle} value={metresToCm(room.diagonals?.[k])} onChange={v=>updateDiagonal(room,k,cmToMetres(v))} placeholder="0"/></label>)}</div>}
+      {result&&!result.ok&&room.rightAngles&&!room.reference0&&<button type="button" className="button secondary" onClick={()=>updateRoom(room.id,{rightAngles:false,geometryConfirmed:undefined})}>Побудувати за діагоналями без припущення прямих кутів</button>}
+      {result?.ok&&needsGeometryConfirmation(room)&&<><p style={{color:'#ffd27a'}}>Перевір розраховані сторони та підтвердь геометрію перед експортом.</p><div>{result.points.map((p,i)=>{const q=result.points[(i+1)%result.points.length],actual=Math.hypot(q.x-p.x,q.y-p.y),entered=Number(room.sides[i].length);return <div key={i}>{room.sides[i].label}: {formatCm(entered)} → {formatCm(actual)} ({((actual-entered)*100).toFixed(2)} см)</div>})}</div><button className="button primary" onClick={()=>updateRoom(room.id,{geometryConfirmed:geometrySignature(room)})}>Підтвердити геометрію</button></>}
     </div>
   }
 
@@ -1177,6 +1226,7 @@ export default function App() {
     const patchHole=(id:string,patch:Partial<Cutout>)=>update({cutouts:holes.map(h=>h.id===id?{...h,...patch}:h)})
     return <div style={{marginTop:18,padding:14,border:'1px solid #647586',borderRadius:10}}>
       <h3 style={{marginTop:0}}>Заокруглення, дуги та внутрішні вирізи</h3>
+      {(rounds.length>0||arcs.length>0)&&<div style={{padding:10,border:'1px solid #647586',borderRadius:8,marginBottom:10}}><b>Вартість заокруглень</b><p>Довжина дуг: {result?.ok?formatNumber(outerCurveLength(result))+' м':'—'}</p>{room.curvePrice===undefined?<><p className="muted">Для збереженої раніше кімнати доплату не нараховано автоматично, щоб не змінити старий кошторис.</p><button className="button secondary" onClick={()=>updateRoom(room.id,{curvePrice:defaultCurvePrice})}>Додати тариф із каталогу ({defaultCurvePrice} грн/м)</button></>:<><label style={labelStyle}>Ціна за пог. м, грн<NumericInput style={inputStyle} value={room.curvePrice} onChange={v=>updateRoom(room.id,{curvePrice:v})}/></label><button className="button secondary" onClick={()=>updateRoom(room.id,{curvePrice:defaultCurvePrice})}>Взяти ціну з каталогу</button><p>Доплата: {Math.round(curveCharge(room).amount).toLocaleString('uk-UA')} грн</p></>}</div>}
       <p className="muted">Спочатку задай базовий контур. Для заокруглень вимірюй сторони до умовних гострих кутів, а для дуги — пряму хорду між її кінцями.</p>
       <label style={labelStyle}>+ Заокруглити кут<select style={inputStyle} value="" disabled={!freeCorners.length} onChange={e=>{if(e.target.value!=='')update({rounds:[...rounds,{corner:Number(e.target.value),radius:''}]})}}><option value="">Вибрати кут…</option>{freeCorners.map(i=><option key={i} value={i}>{L(i)}</option>)}</select></label>
       {rounds.map(r=><div key={r.corner} style={grid}><label style={labelStyle}>Кут {L(r.corner)} · R, см<CmInput style={inputStyle} value={r.radius} onChange={v=>update({rounds:rounds.map(x=>x.corner===r.corner?{...x,radius:v}:x)})}/></label><button type="button" className="button secondary" onClick={()=>update({rounds:rounds.filter(x=>x.corner!==r.corner)})}>Видалити {L(r.corner)}</button></div>)}
@@ -1294,7 +1344,7 @@ export default function App() {
   const warehouseData=useMemo(()=>warehouseFromCatalog(catalog),[catalog])
   const demandProjects=useMemo(()=>projects.filter(includesDemand).map(p=>({id:p.id,label:[projectObjectName(p),p.client,p.id].filter(Boolean).join(' · '),status:p.status,date:projectDate(p),...projectCostNeeds(p)})),[projects,catalog])
   const warehouseAlerts=useMemo(()=>stockAlerts(availableCatalog,consumableRules,warehouseData,demandProjects),[availableCatalog,consumableRules,warehouseData,demandProjects])
-  function openAlertObject(id:string){const p=projects.find(p=>p.id===id);if(!p)return false;if(creating&&(client.trim()||phone.trim()||address.trim()||city.trim()||roomName.trim()||rooms.length)&&!confirm('Вийти зі створення об’єкта? Незбережена чернетка буде втрачена.'))return false;setOwnerPage(null);setCatalogPage(false);setCreating(false);setEstimateProject(null);setProjectView('active');setActiveRoomId(null);setActive(p);return true}
+  function openAlertObject(id:string){const p=projects.find(p=>p.id===id);if(!p)return false;if(creating&&(client.trim()||phone.trim()||address.trim()||city.trim()||roomName.trim()||rooms.length)&&!confirm('Вийти зі створення об’єкта? Незбережена чернетка буде втрачена.'))return false;setOwnerPage(null);setCatalogPage(false);setCreating(false);setEstimateProject(null);setProjectView('active');setActiveRoomId(null);setFinanceProjectId(null);setActive(p);return true}
   function openAlertWarehouse(tab:'need'|'stock'|'buy',id='all'){if(!navigateOwner('warehouse'))return false;setWarehouseTarget(v=>({tab,project:id,nonce:v.nonce+1}));return true}
   return (
     <div className="app-shell">
@@ -1307,7 +1357,7 @@ export default function App() {
           <button className={`nav-item ${!ownerPage&&!catalogPage&&projectView==='active'?'active':''}`} onClick={() => navigateProjects('active')}><House size={18}/>Об’єкти</button>
           <button className={`nav-item ${!ownerPage&&!catalogPage&&projectView==='archive'?'active':''}`} onClick={() => navigateProjects('archive')}><Archive size={18}/>Архів</button>
           <button className={`nav-item ${!ownerPage&&!catalogPage&&projectView==='calendar'?'active':''}`} onClick={() => navigateProjects('calendar')}><CalendarDays size={18}/>Календар замірів</button>
-          <button className={`nav-item ${catalogPage?'active':''}`} onClick={() => { setOwnerPage(null);setCatalogPage(true); setActive(null); setActiveRoomId(null); setCreating(false); setEstimateProject(null) }}><Layers3 size={18}/>Каталог</button>
+          <button className={`nav-item ${catalogPage?'active':''}`} onClick={() => { setOwnerPage(null);setCatalogPage(true); setFinanceProjectId(null);setActive(null); setActiveRoomId(null); setCreating(false); setEstimateProject(null) }}><Layers3 size={18}/>Каталог</button>
           <button className={`nav-item ${ownerPage==='mounts'?'active':''}`} onClick={()=>navigateOwner('mounts')}><CalendarDays size={18}/>Календар монтажів</button>
           <button className={`nav-item ${(ownerPage==='staff'||ownerPage==='payroll')?'active':''}`} onClick={()=>navigateOwner('staff')}><ClipboardList size={18}/>Працівники</button>
           <button className={`nav-item ${ownerPage==='finance'?'active':''}`} onClick={()=>navigateOwner('finance')}><ClipboardList size={18}/>Фінанси</button>
@@ -1316,24 +1366,27 @@ export default function App() {
         </nav>
         <div className="sidebar-bottom">
           <div className="company">НСК — Натяжні Стелі Коломия</div>
-          <button className="nav-item" disabled><Settings size={18}/>Налаштування</button>
+          <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.58-hotfix.1</small>
+          <small>Версія 0.7.59</small>
         </div>
       </aside>
 
       <main className="main">
         <header className="topbar">
           <div className="mobile-brand">НСК <span>CEILING DESIGNER PRO</span></div>
+          {cloud.session&&<button className="icon-button" title="Налаштування документів" onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/></button>}
+          {cloud.session&&<OwnerNotifications key={cloud.session.user.id} owner={cloud.session.user.id} onOpen={openAlertObject}/>}
           {cloud.session&&<StockAlertButton alerts={warehouseAlerts} stale={!!cloud.conflict||!networkOnline||cloud.status!=='Синхронізовано'} onObject={openAlertObject} onWarehouse={openAlertWarehouse}/>}
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.58-hotfix.1</small>
+            <small>v0.7.59</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
-            {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
+            {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
         </header>
+        {companySettingsOpen&&cloud.session&&<CompanyDocumentsPanel key={cloud.session.user.id} {...companyDocs} onSave={companyDocs.save} onClose={()=>setCompanySettingsOpen(false)}/>}
         {updateAvailable && <div className="panel" style={{margin:12,borderColor:'#ffb900'}} role="status"><b>Доступне оновлення програми</b><p className="muted">Заверши редагування та збережи об’єкт перед перезапуском.</p><button className="button primary" disabled={!!storageWarning || cloud.busy} onClick={()=>{if(confirm('Перезапустити програму? Незбережені чернетки можуть бути втрачені.'))window.location.reload()}}>Оновити програму</button></div>}
         {(storageWarning || cloud.error || loginError && !loginOpen) && <div className="panel" style={{ margin: '12px', color: '#ffd4a3' }} role="alert">{storageWarning && <p>{storageWarning}</p>}{cloud.error && <p>{!networkOnline && /fetch|network/i.test(cloud.error) ? 'Немає інтернету. Дані залишаються на пристрої до синхронізації.' : cloud.error}</p>}{loginError && !loginOpen && <p>{loginError}</p>}</div>}
         {loginOpen && !cloud.session && <form className="panel form-panel" style={{ margin: '12px auto', maxWidth: 440 }} onSubmit={submitCloudLogin}>
@@ -1353,7 +1406,7 @@ export default function App() {
           </div>
         </div>}
 
-        {ownerPage ? (cloud.session ? (ownerPage==='warehouse' ? <Warehouse key={warehouseTarget.nonce} initialTab={warehouseTarget.tab} initialProject={warehouseTarget.project} catalog={availableCatalog} rules={consumableRules} data={warehouseData} projects={demandProjects} onSave={saveWarehouse} onUpdate={updateWarehouse} onToggle={row=>saveWarehouse({...row,excluded:!row.excluded},row.quantity)} onOpen={id=>{const p=projects.find(p=>p.id===id);if(p){setOwnerPage(null);setProjectView('active');setActiveRoomId(null);setActive(p)}}} canEdit={!cloud.conflict&&(cloud.status==='Синхронізовано'||cloud.status.startsWith('Офлайн')||cloud.status.startsWith('Синхронізація'))} syncStatus={cloud.status}/> : ownerPage==='finance' ? <Finance key={cloud.session.user.id} owner={cloud.session.user.id} projects={projects.map(p=>({...p,...projectPayment(p)}))} areas={Object.fromEntries(projects.map(p=>[p.id,p.rooms.reduce((acc,r)=>{const a=actualRoomArea(r);return a!==null&&Number.isFinite(a)&&a>0?{...acc,known:acc.known+a}:{...acc,missing:acc.missing+1}},{known:0,missing:p.rooms.length?0:1})]))} costs={Object.fromEntries(projects.map(p=>{const {needs,warnings}=projectCostNeeds(p);return [p.id,projectBusinessCost(needs,warnings,p.objectCosts||{},availableCatalog,consumableRules,warehouseData,p.id)]}))} refusedTransport={projects.filter(p=>p.status==='Відмовлено'&&!p.completedAt&&p.rooms.length>0).map(p=>({id:p.id,client:p.client,day:projectDate(p),cost:transportTotal(p.objectCosts?.transport)?.cents??null}))} warehouse={warehouseData} onWarehouseUpdate={updateWarehouse} canEdit={!cloud.conflict&&(cloud.status==='Синхронізовано'||cloud.status.startsWith('Офлайн')||cloud.status.startsWith('Синхронізація'))} syncStatus={cloud.status} onOpen={openFinanceProject} onDate={dateLegacyPayment} onPayroll={()=>navigateOwner('payroll')}/> : (ownerPage==='staff'||ownerPage==='payroll') ? <StaffManager key={cloud.session.user.id+ownerPage} initialTab={ownerPage==='payroll'?'payroll':'team'} owner={cloud.session.user.id} estimate={payrollEstimate} labels={[...availableCatalog.map(v=>v.name),'Блоки живлення','Магнітні решітки','Монтаж світильників']}/> : <OwnerCalendar owner={cloud.session.user.id} onOpen={id=>{const p=projects.find(p=>p.id===id);if(!p){alert('Об’єкта немає в локальних даних. Спочатку синхронізуй програму.');return}setOwnerPage(null);setProjectView(p.archivedAt?'archive':'active');setActiveRoomId(null);setActive(p)}}/>) : <section className="content narrow"><p>Для цього розділу потрібен вхід у хмарний акаунт.</p></section>) : catalogPage ? (
+        {ownerPage ? (cloud.session ? (ownerPage==='warehouse' ? <Warehouse key={warehouseTarget.nonce} initialTab={warehouseTarget.tab} initialProject={warehouseTarget.project} catalog={availableCatalog} rules={consumableRules} data={warehouseData} projects={demandProjects} onSave={saveWarehouse} onUpdate={updateWarehouse} onToggle={row=>saveWarehouse({...row,excluded:!row.excluded},row.quantity)} onOpen={id=>{const p=projects.find(p=>p.id===id);if(p){setOwnerPage(null);setProjectView('active');setActiveRoomId(null);setFinanceProjectId(null);setActive(p)}}} canEdit={!cloud.conflict&&(cloud.status==='Синхронізовано'||cloud.status.startsWith('Офлайн')||cloud.status.startsWith('Синхронізація'))} syncStatus={cloud.status}/> : ownerPage==='finance' ? <Finance key={cloud.session.user.id} owner={cloud.session.user.id} projects={projects.map(p=>({...p,...projectPayment(p)}))} areas={Object.fromEntries(projects.map(p=>[p.id,p.rooms.reduce((acc,r)=>{const a=actualRoomArea(r);return a!==null&&Number.isFinite(a)&&a>0?{...acc,known:acc.known+a}:{...acc,missing:acc.missing+1}},{known:0,missing:p.rooms.length?0:1})]))} costs={Object.fromEntries(projects.map(p=>{const {needs,warnings}=projectCostNeeds(p);return [p.id,projectBusinessCost(needs,warnings,p.objectCosts||{},availableCatalog,consumableRules,warehouseData,p.id)]}))} refusedTransport={projects.filter(p=>p.status==='Відмовлено'&&!p.completedAt&&p.rooms.length>0).map(p=>({id:p.id,client:p.client,day:projectDate(p),cost:transportTotal(p.objectCosts?.transport)?.cents??null}))} warehouse={warehouseData} onWarehouseUpdate={updateWarehouse} canEdit={!cloud.conflict&&(cloud.status==='Синхронізовано'||cloud.status.startsWith('Офлайн')||cloud.status.startsWith('Синхронізація'))} syncStatus={cloud.status} onOpen={openFinanceProject} onDate={dateLegacyPayment} onPayroll={()=>navigateOwner('payroll')}/> : (ownerPage==='staff'||ownerPage==='payroll') ? <StaffManager key={cloud.session.user.id+ownerPage} initialTab={ownerPage==='payroll'?'payroll':'team'} owner={cloud.session.user.id} estimate={payrollEstimate} labels={[...availableCatalog.map(v=>v.name),'Блоки живлення','Магнітні решітки','Монтаж світильників']}/> : <OwnerCalendar owner={cloud.session.user.id} onOpen={id=>{const p=projects.find(p=>p.id===id);if(!p){alert('Об’єкта немає в локальних даних. Спочатку синхронізуй програму.');return}setOwnerPage(null);setProjectView(p.archivedAt?'archive':'active');setActiveRoomId(null);setFinanceProjectId(null);setActive(p)}}/>) : <section className="content narrow"><p>Для цього розділу потрібен вхід у хмарний акаунт.</p></section>) : catalogPage ? (
           <section className="content narrow">
             <div className="page-heading"><div><div className="eyebrow">ДОВІДНИК ВИРОБІВ</div><h1>Каталог комплектуючих</h1><p className="muted">Керування цінами продажу та закупівлі. Закупівельні ціни не змінюють кошторис клієнта. Дані зберігаються локально та синхронізуються після входу.</p></div></div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
@@ -1361,6 +1414,7 @@ export default function App() {
               <button style={{...buttonStyle,background:consumablesPage?'#ffb900':'#405263',color:consumablesPage?'#18222c':'#fff'}} onClick={()=>setConsumablesPage(true)}>Розхідні матеріали</button>
             </div>
             {consumablesPage?<Consumables rules={consumableRules} catalog={availableCatalog} onChange={saveConsumables}/>:<>
+            {catalogCategory==='Профілі'&&<div className="panel form-panel"><h2>Заокруглення · автоматична доплата</h2><label>Ціна за погонний метр, грн<NumericInput value={defaultCurvePrice} onChange={v=>setCatalog(items=>effectiveCatalog(items).map(x=>x.id==='standard-profile'?{...x,curvePrice:v}:x))}/></label><p className="muted">Для нових заокруглень. Збережені ціни в кімнатах не змінюються.</p></div>}
             <div className="panel form-panel">
               <h2>{editingCatalogId ? 'Редагувати позицію' : 'Додати позицію'}</h2>
               <label>Назва<input value={catalogDraft.name} onChange={e => setCatalogDraft(v => ({ ...v, name: e.target.value }))} placeholder="Назва виробу"/></label>
@@ -1418,13 +1472,12 @@ export default function App() {
           <section className="content narrow">
             <button className="back-link" onClick={() => { setEstimateProject(null); if (estimateReturnToCreate) setCreating(true) }}><ArrowLeft size={16}/> Назад</button>
             <div className="page-heading"><div><div className="eyebrow">КОШТОРИС ОБ’ЄКТА · {estimateProject.id}</div><h1>{projectObjectName(estimateProject)}</h1><p className="muted">Замовник: {estimateProject.client || 'Не вказано'} · {estimateProject.address || 'Адресу не вказано'} · {estimateProject.rooms.length} кімнат · Дата заміру: {formatMeasurementDate(estimateProject.measurementDate)}</p></div></div>
+            {showPayment&&<div className="panel form-panel" style={{marginBottom:12}}><label><input type="checkbox" checked={qrEnabled} onChange={e=>setQrEnabled(e.target.checked)}/> QR-код для оплати (тестова функція)</label>{qrEnabled&&<><label>Сума переказу<select value={qrMode} onChange={e=>setQrMode(e.target.value as typeof qrMode)}><option value="balance">Залишок до оплати</option><option value="total">Повна сума (якщо ще не оплачено)</option><option value="custom">Ввести суму / завдаток</option></select></label>{qrMode==='custom'&&<input inputMode="decimal" value={qrCustom} onChange={e=>setQrCustom(e.target.value)} placeholder="Сума, грн"/>}<p className="muted">QR не реєструє оплату. Перед використанням перевірити в банківському застосунку.</p></>}</div>}
             <div className="panel" style={{ marginBottom: 16, border: '2px solid #e5a900' }}>
               {(() => {
                 const sections = estimateRows(estimateProject)
                 const base = sections.reduce((sum, section) => sum + section.total, 0)
-                const percent = Math.min(100,num(discountPercent))
-                const afterDiscount = base * (1 - percent / 100)
-                const payable = roundedEstimate ? Math.floor(afterDiscount / 100) * 100 : Math.round(afterDiscount)
+                const {total:payable,discount,discountLabel} = payment(base,estimateProject)
                 const deposit = num(estimateProject.deposit)
                 const rooms = estimateProject.rooms
                 const legacyRooms = rooms.filter(room=>!room.pricing)
@@ -1460,7 +1513,7 @@ export default function App() {
                   {(()=>{const totals=new Map<string,{label:string;quantity:number;unit:string}>();for(const room of rooms){if(!room.pricing)continue;for(const m of calculate(room.pricing,roomArea(room)||0,roomPerimeter(room)||0).materials){if(m.unit==='м²')continue;const key=m.label+'|'+m.unit;const old=totals.get(key);totals.set(key,{...m,quantity:(old?.quantity||0)+m.quantity})}}return [...totals.values()].map(m=>metric(m.label,m.quantity,m.unit))})()}
                   <h2 style={{ marginTop: 22 }}>Оплата</h2>
                   <div className="info-row"><b>Загальна сума</b><b>{money(payable)}</b></div>
-                  {percent > 0 && <div className="info-row"><span>Знижка ({percent}%)</span><b>−{money(base-afterDiscount)}</b></div>}
+                  {discount > 0 && <div className="info-row"><span>{discountLabel}</span><b>−{money(discount)}</b></div>}
                   <label style={{ ...labelStyle, marginTop: 8 }}>Внесений завдаток, грн
                     <NumericInput key={estimateProject.id + "-deposit"} style={inputStyle} integer commitOnBlur value={estimateProject.deposit || ''} onChange={updateEstimateDeposit} placeholder="Введи суму завдатку" />
                     <p className="muted">Зміна суми зберігається після виходу з поля. Додана сума отримує сьогоднішню дату; зменшення виправляє останні записи. Старі дати можна вказати у «Фінансах».</p>
@@ -1473,7 +1526,8 @@ export default function App() {
                     <button className="button secondary" onClick={() => setDiscountOpen(v => !v)}>Коригування</button>
                   </div>
                   {discountOpen && <div style={{ display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap', padding: 12, background: '#1a2834', borderRadius: 10, marginTop: 14 }}>
-                    <label style={{ ...labelStyle, flex: '1 1 150px', marginBottom: 0 }}>Знижка, %<NumericInput style={inputStyle} max={100} value={discountPercent} onChange={value => updateEstimateTerms(value,false)}/></label>
+                    <label style={{...labelStyle,flex:'1 1 140px'}}>Тип знижки<select style={inputStyle} value={discountMode} onChange={e=>updateEstimateTerms('0',roundedEstimate,e.target.value as 'percent'|'amount','')}><option value="percent">Відсотки (%)</option><option value="amount">Гривні (грн)</option></select></label>
+                    <label style={{...labelStyle,flex:'1 1 150px',marginBottom:0}}>Знижка, {discountMode==='amount'?'грн':'%'}<NumericInput key={discountMode} style={inputStyle} max={discountMode==='amount'?Math.max(0,base):100} value={discountMode==='amount'?discountAmount:discountPercent} onChange={value=>discountMode==='amount'?updateEstimateTerms('0',roundedEstimate,'amount',value):updateEstimateTerms(value,roundedEstimate,'percent','')}/></label>
                     <span className="muted">Застосовується до загальної суми</span>
                   </div>}
                 </>
@@ -1499,6 +1553,7 @@ export default function App() {
                 <button className="button secondary" onClick={() => exportOverallEstimate('jpeg')}>Загальний кошторис JPEG</button>
               </div>
             </div>
+            <div className="panel" style={{marginBottom:12}}><label><input type="checkbox" checked={showPayment} onChange={e=>setPaymentOverride(e.target.checked)}/> Додати реквізити для оплати у файл клієнта</label><br/><label><input type="checkbox" checked={showSocial} onChange={e=>setSocialOverride(e.target.checked)}/> Додати соцмережі й Google-відгук</label></div>
             <div className="panel" id="estimate-print-area">
               {estimateRows(estimateProject).map(section => <div key={section.room.id} style={{ marginBottom: 22 }}>
                 <h2 style={{ borderBottom: '1px solid #647586', paddingBottom: 10 }}>{section.room.name}</h2>
@@ -1690,7 +1745,7 @@ export default function App() {
                 </div>
               </div>
             })() : roomSection === 'components' ? (
-              activeRoom.pricing ? <RoomComponents pricing={activeRoom.pricing} catalog={availableCatalog} area={roomArea(activeRoom)} perimeter={roomPerimeter(activeRoom)} onChange={pricing=>updateRoom(activeRoom.id,{pricing})}/> :
+              activeRoom.pricing ? <RoomComponents curve={curveCharge(activeRoom)} pricing={activeRoom.pricing} catalog={availableCatalog} area={roomArea(activeRoom)} perimeter={roomPerimeter(activeRoom)} onChange={pricing=>updateRoom(activeRoom.id,{pricing})}/> :
               <div className="panel form-panel"><h2>Комплектуючі · попередня версія</h2><p>Старий кошторис збережено за попередніми тарифами. Для редагування комплектуючих переведи кімнату на новий каталог. Перевір суму після переходу.</p>
               {estimateRows({...active,rooms:[activeRoom]})[0].rows.map((r,i)=><div className="info-row" key={i}><span>{r.label}</span><b>{money(r.amount)}</b></div>)}
               <div className="room-area"><span>Старий кошторис</span><strong>{money(componentEstimate(activeRoom).total)}</strong></div>
@@ -1725,6 +1780,7 @@ export default function App() {
             {activeRoom.shape === 'rectangle' ? (
               <div style={panelStyle}>
                 <h2 style={{ marginTop: 0 }}>Розміри приміщення</h2>
+                {toleranceEditor(activeRoom)}
                 <label style={labelStyle}>Довжина, см
                   <CmInput key={activeRoom.id + '-length'} style={inputStyle}
                     value={activeRoom.length}
@@ -1877,7 +1933,7 @@ export default function App() {
           </section>
         ) : active ? (
           <section key={`project-${active.id}`} className="content">
-            <button className="back-link" onClick={() => setActive(null)}><ArrowLeft size={16}/> До списку об’єктів</button>
+            <button className="back-link" onClick={() => {setFinanceProjectId(null);setActive(null)}}><ArrowLeft size={16}/> До списку об’єктів</button>
             <div className="page-heading">
               <div><div className="eyebrow">ОБ’ЄКТ · {active.id}</div><h1>{projectObjectName(active)}</h1><p className="muted">Замовник: {active.client || 'Не вказано'} · Створено {new Date(active.created).toLocaleDateString('uk-UA')}</p></div>
               <span className="pill">{active.archivedAt?'Архів · ':''}{active.status}</span>
@@ -1897,6 +1953,7 @@ export default function App() {
             </div>
             {cloud.session && <ObserverEstimateButton key={`observer-estimate-${active.id}`} projectId={active.id} disabled={cloud.status!=='Синхронізовано'||cloud.busy||!!cloud.conflict} build={()=>({total:projectPayment(active).total,lines:estimateRows(active).flatMap(section=>section.detailedRows.map(row=>({room:section.room.name,label:row.label,quantity:row.quantity,unit:row.unit,unitPrice:row.unitPrice,amount:row.amount})))})}/>}
             {cloud.session && <JobAssignment key={`assignment-${active.id}`} owner={cloud.session.user.id} projectId={active.id} disabled={(!!active.archivedAt && !active.completedAt) || cloud.status!=='Синхронізовано' || cloud.busy || !!cloud.conflict} build={()=>{const p=projects.find(p=>p.id===active.id);if(!p)throw new Error('Збережи об’єкт перед публікацією.');if(unverifiedMeasuredRooms(p).length)throw new Error('Перевір геометрію стель перед публікацією: '+unverifiedMeasuredRooms(p).map(r=>r.name).join(', '));if(missingBounds(p))throw new Error('Введи габаритні розміри для кошторису перед публікацією.');return {payload:buildWorkerTask(p).payload,balance:projectPayment(p).balance,final:projectPayment(p).final,project:p}}} onAcceptCompletion={()=>archiveActive(true)} onPaymentSync={()=>void cloud.sync()}/>}
+            {cloud.session&&!active.archivedAt&&<OwnerReminders key={active.id} owner={cloud.session.user.id} projectId={active.id} measurementDate={projectDate(active)} disabled={cloud.status!=='Синхронізовано'||cloud.busy||!!cloud.conflict}/>}
             {cloud.session && <JobPhotos key={`photos-${active.id}`} owner={cloud.session.user.id} project={active.id} admin/>}
             {active.completedAt && <div className="panel" style={{marginBottom:18}}>
               <h2>Оплата виконаного об’єкта</h2>
@@ -1964,7 +2021,7 @@ export default function App() {
             </div>}
             <div className="list-toolbar"><h2>{projectView==='calendar'?(calendarScope==='day'?formatMeasurementDate(calendarDate):calendarScope==='month'?calendarMonth:calendarYear):projectView==='archive'?'Архів':'Активні об’єкти'}</h2><div className="search"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Пошук за містом, клієнтом, телефоном або ID"/></div></div>
             <div className="project-list">
-              {filtered.length ? filtered.map(p=><button className="project-card" key={p.id} onClick={()=>setActive(p)}>
+              {filtered.length ? filtered.map(p=><button className="project-card" key={p.id} onClick={()=>{setFinanceProjectId(null);setActive(p)}}>
                 <div className="project-icon"><House size={21}/></div>
                 <div className="project-main"><b>{projectObjectName(p)}</b>{p.client && p.client!==projectObjectName(p) && <span>Замовник: {p.client}</span>}<span>{p.address || 'Адресу не вказано'} · {p.rooms.length} кімн.</span><small>{p.phone || p.id}</small></div>
                 <div className="project-meta"><span className="pill">{p.completedAt?(projectPayment(p).paid?'Оплачено':'Не оплачено'):p.status}</span>{p.archivedAt&&<small>Архів</small>}{p.completedAt&&projectPayment(p).balance>0&&<small>{money(projectPayment(p).balance)}</small>}<small>{formatMeasurementDate(projectDate(p))}</small></div>

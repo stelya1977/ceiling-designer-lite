@@ -1,0 +1,14 @@
+const a=require('node:assert/strict'),path=require('node:path'),root=process.argv[2]||'/tmp/ceiling-tests';
+const {calculate,newPricing,newSelection,clientComponentName,clientSelectionLabel}=require(path.join(root,'pricing.js'));
+const item=(id,name,category,other={})=>({id,name,category,price:'1000',unit:'м',stockLength:'2',cornerPrice:'0',freeCorners:'0',description:'',...other});
+const sk=item('alutat-sk30','ALUTAT SK 3.0','Карнизи',{billStock:true,ledPrice:'250',powerPrice:'600',grillePrice:'900'});
+const fly=item('alutat-fly','ALUTAT FLY','Профілі',{billStock:true});
+const shadow=item('shadow-fly','Тіньовий FLY','Профілі');
+const fn=item('fn27','FN-27','Освітлення основне');
+const p=newPricing([]);p.items=[{...newSelection(sk,'1'),quantity:'3.2',color:'black',ledEnabled:true,ledColor:'Нейтральне 4000K',ledLength:'3.2',power:'1'}, {...newSelection(sk,'2'),quantity:'2.5',color:'white'}, {...newSelection(fly,'3'),quantity:'2.8',ledColor:'Холодне 6000K'}, {...newSelection(shadow,'4'),quantity:'2'}, {...newSelection(fn,'5'),quantity:'1.7',includedLedDisabled:true}];
+const normal=calculate(p,20,24),client=calculate(p,20,24,true);
+a.equal(client.total,normal.total);a.deepEqual(client.materials,normal.materials);a.deepEqual(client.rows,normal.rows);a.deepEqual(client.detailedRows.map(({label,...v})=>v),normal.detailedRows.map(({label,...v})=>v));
+a.equal(clientSelectionLabel(p.items[0]),'Карниз ALUTAT 3.0, довжина 3,20 м, чорний, з нейтральною підсвіткою 4000 K');
+a.equal(clientSelectionLabel(p.items[1]),'Карниз ALUTAT 3.0, довжина 2,50 м, білий, без підсвітки');
+a.ok(clientSelectionLabel(p.items[2]).startsWith('Парящий FLY'));a.ok(clientSelectionLabel(p.items[3]).startsWith('Тіньовий FLY'));a.ok(clientSelectionLabel(p.items[4]).includes('без підсвітки'));a.equal(clientComponentName('custom','Тіньовий профіль TT'),'Тіньовий TT');a.equal(clientComponentName('custom','FN-40'),'Світлова лінія FN-40');
+console.log('Client labels and unchanged pricing/materials assertions passed');
