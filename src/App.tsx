@@ -431,7 +431,7 @@ export default function App() {
       if (!p.archivedAt || p.completedAt) {
         try { if (!unverifiedMeasuredRooms(p).length && !missingBounds(p)) payload = buildWorkerTask(p).payload } catch { /* Invalid technical data: keep collection locked until corrected. */ }
       }
-      return { project_id: p.id, payload, balance: info.balance, total: info.total, final: info.final }
+      return { project_id: p.id, payload, balance: Math.round(info.balance*100)/100, total: info.total, final: Math.round(info.final*100)/100 }
     })
   async function submitCloudLogin(e: React.FormEvent) {
     e.preventDefault(); setLoginBusy(true); setLoginError('')
