@@ -1,5 +1,5 @@
 export type Workflow = { status: string; created: string; measurementDate?: string; archivedAt?: string; completedAt?: string; previousStatus?: string; deposit?: string; finalPayment?: number; discountPercent?: string; discountAmount?: string; discountMode?: 'percent'|'amount'; roundedEstimate?: boolean }
-export const activeStatuses = ['Новий', 'Очікує завдатку', 'Завдаток отримано', 'В роботі', 'Відмовлено']
+export const activeStatuses = ['Новий', 'Очікує завдатку', 'Завдаток отримано', 'В роботі', 'Стеля на складі', 'Відмовлено']
 export function localDate(value?: string) {
   const d = value ? new Date(value) : new Date()
   if (!Number.isFinite(d.getTime())) return localDate()

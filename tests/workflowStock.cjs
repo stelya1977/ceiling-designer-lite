@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict'),ts=require('typescript'),fs=require('node:fs'),vm=require('node:vm')
+const mod={exports:{}},c=ts.transpileModule(fs.readFileSync('src/projectWorkflow.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020},reportDiagnostics:true})
+assert.equal(c.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error).length,0)
+vm.runInNewContext(c.outputText,{exports:mod.exports,module:mod})
+const w=mod.exports,p={status:'Стеля на складі',created:'2026-12-01T00:00:00Z',deposit:'200'}
+assert.ok(w.activeStatuses.includes(p.status))
+assert.equal(w.restore(w.archive(p,'2026-12-01T10:00:00Z',true)).status,p.status)
+assert.equal(w.restore(w.archive(p,'2026-12-01T10:00:00Z')).status,p.status)
+assert.equal(w.payment(1000,p).balance,800)
+console.log('Warehouse-ready status: active list, archive/restore and payment passed')

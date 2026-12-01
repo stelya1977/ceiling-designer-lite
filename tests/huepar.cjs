@@ -49,3 +49,5 @@ console.log('Huepar: decoder, target validation, metric conversion, sequence and
 require('./geometry16.cjs')
 
 require('./printVertexLabels.cjs')
+
+require('./workflowStock.cjs')
