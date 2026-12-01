@@ -47,3 +47,5 @@ assert.equal(laserPatch({...q,reference0:undefined},'ref:A',100),null)
 console.log('Huepar: decoder, target validation, metric conversion, sequence and patch preservation passed')
 
 require('./geometry16.cjs')
+
+require('./printVertexLabels.cjs')
