@@ -5,8 +5,10 @@ import {formatCm} from './measurementUnits'
 
 // Local structural types: Web Bluetooth is not included in all DOM typings.
 type Characteristic=EventTarget&{value?:DataView;startNotifications():Promise<unknown>}
-type Device=EventTarget&{name?:string;gatt?:{connected:boolean;connect():Promise<{getPrimaryService(s:string):Promise<{getCharacteristic(s:string):Promise<Characteristic>}>}>;disconnect():void}}
-type BluetoothApi={requestDevice(options:{filters:{namePrefix:string}[];optionalServices:string[]}):Promise<Device>}
+type Device=EventTarget&{id?:string;name?:string;gatt?:{connected:boolean;connect():Promise<{getPrimaryService(s:string):Promise<{getCharacteristic(s:string):Promise<Characteristic>}>}>;disconnect():void}}
+type BluetoothApi={requestDevice(options:{filters:{namePrefix:string}[];optionalServices:string[]}):Promise<Device>;getDevices?():Promise<Device[]>}
+// Retain the granted device across room switches; no new scan is necessary.
+let rememberedDevice:Device|null=null
 type Point={x:number;y:number}
 type Mode='manual'|'select'|'sequence'
 const bluetooth=()=> (navigator as Navigator&{bluetooth?:BluetoothApi}).bluetooth
@@ -18,18 +20,24 @@ export default function LaserMeasurements({room,points,reference,onMeasure}:{roo
  const live=useRef({room,targets,onMeasure});useLayoutEffect(()=>{live.current={room,targets,onMeasure}})
  const state=useRef({mode:'manual' as Mode,kind:'side' as LaserTarget['kind'],selected:'',connected:false,busy:false,alive:true,epoch:0,lastAt:-Infinity,lastHex:''})
  const device=useRef<Device|null>(null),channel=useRef<Characteristic|null>(null),remove=useRef<(()=>void)|null>(null)
+ const retry=useRef<ReturnType<typeof setTimeout>|null>(null)
+ const [known,setKnown]=useState(!!rememberedDevice)
  function select(id:string){state.current.selected=id;setSelected(id)}
  function stop(update=true){
   const s=state.current;s.epoch++;s.connected=false;s.busy=false;s.selected='';s.lastAt=-Infinity;s.lastHex=''
+  if(retry.current!==null){clearTimeout(retry.current);retry.current=null}
   remove.current?.();remove.current=null;channel.current=null
-  const d=device.current;device.current=null;if(d?.gatt?.connected)d.gatt.disconnect()
+  const d=device.current;device.current=null;try{d?.gatt?.disconnect()}catch{/* already closed */}
   if(update&&s.alive){setConnected(false);setBusy(false);setSelected('')}
  }
  useLayoutEffect(()=>{
   state.current.alive=true
   const hidden=()=>{if(document.visibilityState==='hidden'){select('');if(state.current.mode!=='manual')setMessage('Заміри призупинено. Після повернення вибери сторону знову.')}}
   document.addEventListener('visibilitychange',hidden)
-  return()=>{state.current.alive=false;document.removeEventListener('visibilitychange',hidden);stop(false)}
+  // getDevices is optional on Android. Use it only when one matching device was granted.
+  const api=bluetooth();let mounted=true
+  if(!rememberedDevice&&api?.getDevices)void api.getDevices().then(devices=>{if(!mounted||rememberedDevice)return;const matches=devices.filter(d=>d.name?.startsWith('LDM-S120G'));if(matches.length===1){rememberedDevice=matches[0];setKnown(true)}}).catch(()=>{})
+  return()=>{mounted=false;state.current.alive=false;document.removeEventListener('visibilitychange',hidden);stop(false)}
  },[])
  function modeChange(m:Mode){
   state.current.mode=m;setMode(m);select('');setMessage('')
@@ -44,21 +52,27 @@ export default function LaserMeasurements({room,points,reference,onMeasure}:{roo
   state.current.kind=t.kind;setKind(t.kind);select(t.id);setMessage('Обрано '+t.label+' · зроби замір')
   // Prevent a delayed duplicate from the immediately preceding measurement.
  }
- async function connect(){
+ async function connect(rescan=false,automatic=false){
   const s=state.current;if(s.busy||s.connected||s.mode==='manual')return
   if(!window.isSecureContext||!bluetooth()){setMessage('Відкрий HTTPS-сторінку у Chrome на Android або Windows.');return}
-  s.busy=true;setBusy(true);const token=++s.epoch;setMessage('Пошук рулетки…')
+  if(retry.current!==null){clearTimeout(retry.current);retry.current=null}
+  const cached=rescan?null:rememberedDevice
+  s.busy=true;setBusy(true);const token=++s.epoch;setMessage(cached?'Відновлення з’єднання…':'Пошук рулетки…')
   let d:Device|undefined
   const valid=()=>s.alive&&s.epoch===token&&s.mode!=='manual'
   try{
-   d=await bluetooth()!.requestDevice({filters:[{namePrefix:'LDM-S120G'}],optionalServices:[HUEPAR_SERVICE]})
+   d=cached||await bluetooth()!.requestDevice({filters:[{namePrefix:'LDM-S120G'}],optionalServices:[HUEPAR_SERVICE]})
    if(!valid())return
    if(!d.gatt)throw new Error('GATT недоступний')
-   device.current=d
-   const disconnected=()=>{if(!valid())return;stop();setMessage('Рулетку відключено. Підключи її та вибери сторону знову.')}
+   rememberedDevice=d;setKnown(true);device.current=d
+   const disconnected=()=>{
+    if(!valid())return
+    const wasConnected=s.connected;stop();setMessage('Зв’язок втрачено. Увімкни рулетку, якщо вона вимкнулася.')
+    if(wasConnected&&!automatic&&document.visibilityState!=='hidden')retry.current=setTimeout(()=>{retry.current=null;if(s.alive&&!s.connected&&!s.busy&&s.mode!=='manual'&&document.visibilityState!=='hidden')void connect(false,true)},1500)
+   }
    d.addEventListener('gattserverdisconnected',disconnected)
    remove.current=()=>d?.removeEventListener('gattserverdisconnected',disconnected)
-   const server=await d.gatt.connect();if(!valid()){if(d.gatt.connected)d.gatt.disconnect();return}
+   const server=await d.gatt.connect();if(!valid()){if(!state.current.alive||state.current.epoch===token+1&&!state.current.busy&&!state.current.connected)try{d.gatt.disconnect()}catch{};return}
    const service=await server.getPrimaryService(HUEPAR_SERVICE);if(!valid())return
    const ch=await service.getCharacteristic(HUEPAR_NOTIFY);if(!valid())return
    channel.current=ch
@@ -85,11 +99,11 @@ export default function LaserMeasurements({room,points,reference,onMeasure}:{roo
    }
    ch.addEventListener('characteristicvaluechanged',receive)
    remove.current=()=>{ch.removeEventListener('characteristicvaluechanged',receive);d?.removeEventListener('gattserverdisconnected',disconnected)}
-   await ch.startNotifications();if(!valid()||!d.gatt.connected)return
+   await ch.startNotifications();if(!valid())return;if(!d.gatt.connected)throw new Error('Рулетка відключилася під час підключення')
    s.connected=true;setConnected(true)
-   if(s.mode==='sequence')select(nextLaserTarget(live.current.targets,s.kind))
-   setMessage('Підключено '+(d.name||'HUEPAR')+'. Вибери розмір і зроби замір.')
-  }catch(e){if(valid()){stop();setMessage('Не вдалося підключити: '+(e instanceof Error?e.message:String(e)))}}
+   if(s.mode==='sequence'&&!cached)select(nextLaserTarget(live.current.targets,s.kind))
+   setMessage(cached?'Зв’язок відновлено. Вибери сторону або натисни «До першого незаповненого».':'Підключено '+(d.name||'HUEPAR')+'. Вибери розмір і зроби замір.')
+  }catch(e){if(valid()){stop();setMessage(cached?'Не вдалося відновити зв’язок. Увімкни рулетку та натисни «Відновити». Якщо не допоможе — «Новий пошук».':'Не вдалося підключити: '+(e instanceof Error?e.message:String(e)))}}
   finally{if(valid()){s.busy=false;setBusy(false)}}
  }
  const active=targets.find(t=>t.id===selected),group=targets.filter(t=>t.kind===kind)
@@ -101,7 +115,8 @@ export default function LaserMeasurements({room,points,reference,onMeasure}:{roo
   <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>{([['manual','Вручну'],['select','Bluetooth · вибір'],['sequence','Bluetooth · послідовно']] as const).map(([m,label])=><button key={m} type="button" aria-pressed={mode===m} className={'button '+(mode===m?'primary':'secondary')} onClick={()=>modeChange(m)}>{label}</button>)}</div>
   {mode!=='manual'&&<>
    <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',marginTop:12}}><Bluetooth size={20} color={connected?'#60c692':'#a5b9ce'}/><b>{connected?'HUEPAR підключено':'Рулетку не підключено'}</b>
-   <button type="button" className="button secondary" disabled={busy} onClick={()=>connected?(stop(),setMessage('Відключено.')):void connect()}>{busy?'Підключення…':connected?'Відключити':'Підключити рулетку'}</button></div>
+   <button type="button" className="button secondary" onClick={()=>busy?(stop(),setMessage('Підключення скасовано.')):connected?(stop(),setMessage('Відключено.')):void connect()}>{busy?'Скасувати підключення':connected?'Відключити':known?'Відновити':'Підключити рулетку'}</button>
+   {!connected&&known&&<button type="button" className="button secondary" disabled={busy} onClick={()=>void connect(true)}>Новий пошук</button>}</div>
    <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:12}}>{kinds.filter(([k])=>targets.some(t=>t.kind===k)).map(([k,label])=><button key={k} type="button" className={'button '+(k===kind?'primary':'secondary')} aria-pressed={k===kind} onClick={()=>changeKind(k)}>{label}</button>)}</div>
    <p style={{color:'#ffcf52',fontWeight:700,margin:'12px 0'}} aria-live="polite">{active?'Вибрано: '+active.label:'Вибери сторону або діагональ'}</p>
    {points.length>2&&<svg viewBox="0 0 360 230" width="100%" aria-label="Вибір сторони на кресленні" style={{display:'block',background:'#1a2834',borderRadius:10,maxHeight:260}}>
