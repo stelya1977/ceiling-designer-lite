@@ -50,7 +50,7 @@ function orient(points:GeometryPoint[],sketch:GeometryPoint[]) {
 // Every supplied distance, not only the triangulation edges, is checked.
 export function solveMeasuredPolygon(sides:readonly (string|number)[],diagonals:Record<string,string|number>,sketch:GeometryPoint[],tolerance=MEASUREMENT_TOLERANCE):GeometryResult {
   const n=sides.length
-  if(n<3||n>12||sketch.length!==n)return fail('Потрібен контур із 3–12 кутів.')
+  if(n<3||n>16||sketch.length!==n)return fail('Потрібен контур із 3–16 кутів.')
   if(!simple(sketch))return fail('Спочатку виправ ескіз: контур не має перетинатися або складатися назад.')
   const lengths=Array.from({length:n},()=>Array(n).fill(0) as number[])
   const set=(a:number,b:number,v:number)=>{lengths[a][b]=lengths[b][a]=v}
@@ -67,15 +67,16 @@ export function solveMeasuredPolygon(sides:readonly (string|number)[],diagonals:
   }
   type Tree={i:number;j:number;k:number;left:Tree|null;right:Tree|null}
   const cache=new Map<string,Tree[]>()
+  const maxTrees=n>12?2048:Infinity;let truncated=false
   function trees(i:number,j:number):Tree[] {
     const key=`${i}:${j}`;if(cache.has(key))return cache.get(key)!
     const result:Tree[]=[]
-    if(lengths[i][j])for(let k=i+1;k<j;k++){
+    if(lengths[i][j])outer:for(let k=i+1;k<j;k++){
       const a=lengths[i][k],b=lengths[k][j],c=lengths[i][j]
       if(!a||!b||a+b<=c+eps||a+c<=b+eps||b+c<=a+eps)continue
       if(Math.abs(cross(sketch[i],sketch[j],sketch[k]))<=eps)continue
       const left=k===i+1?[null]:trees(i,k),right=j===k+1?[null]:trees(k,j)
-      for(const l of left)for(const r of right)result.push({i,j,k,left:l,right:r})
+      for(const l of left)for(const r of right){if(result.length>=maxTrees){truncated=true;break outer}result.push({i,j,k,left:l,right:r})}
     }
     cache.set(key,result);return result
   }
@@ -111,6 +112,7 @@ export function solveMeasuredPolygon(sides:readonly (string|number)[],diagonals:
     if(error<smallestError){smallestError=error;worstLabel=worst}
     if(error<=tolerance+eps)return {ok:true,points:orient(points,sketch),area:Math.abs(signedArea(points)),maxError:error}
   }
+  if(truncated)return fail('Забагато варіантів триангуляції. Збережи потрібні контрольні діагоналі та уточни ескіз; розкрій заблоковано.')
   if(Number.isFinite(smallestError))return fail(`Розміри не сходяться: ${worstLabel}, розбіжність ${(smallestError*100).toFixed(2)} см (допуск ${(tolerance*100).toLocaleString('uk-UA')} см). Перевір діагоналі.`)
   return fail('За цими розмірами не виходить простий контур із формою ескізу. Перевір ескіз, сторони та діагоналі.')
 }
@@ -119,7 +121,7 @@ export function solveMeasuredPolygon(sides:readonly (string|number)[],diagonals:
 // The sketch chooses turns; measured sides are never overwritten.
 export function solveOrthogonalPolygon(sides:readonly (string|number)[],diagonals:Record<string,string|number>,sketch:GeometryPoint[],tolerance=MEASUREMENT_TOLERANCE):GeometryResult {
  const n=sides.length
- if(n<4||n>12||n%2||sketch.length!==n||!simple(sketch))return fail('Для прямих кутів потрібен простий контур із парною кількістю кутів. Уточни ескіз або внеси діагоналі.')
+ if(n<4||n>16||n%2||sketch.length!==n||!simple(sketch))return fail('Для прямих кутів потрібен простий контур із парною кількістю кутів. Уточни ескіз або внеси діагоналі.')
  const lengths=sides.map(positive);if(lengths.some(v=>!v))return fail('Внеси довжини всіх сторін.')
  const turns=sketch.map((p,i)=>{const a=sketch[(i+n-1)%n],b=sketch[(i+1)%n];const v=cross(a,p,b)/(distance(a,p)*distance(p,b));return Math.abs(v)<0.25?0:Math.sign(v)})
  if(turns.some(t=>!t)||Math.abs(turns.reduce((a,b)=>a+b,0))!==4)return fail('Ескіз неоднозначний: уточни напрямки кутів або внеси діагоналі.')
@@ -162,7 +164,7 @@ export function previewReference(ab:unknown,a0:unknown,b0:unknown,sketch:Geometr
 // or that all polar angles increase (neither holds for general concave rooms).
 export function solveReferencePolygon(sides:readonly (string|number)[],radials:Record<string,string|number>,diagonals:Record<string,string|number>,sketch:GeometryPoint[],tolerance=MEASUREMENT_TOLERANCE):ReferenceResult {
   const bad=(reason:string):ReferenceResult=>({ok:false,reason}),n=sides.length
-  if(n<3||n>12||sketch.length!==n||!simple(sketch))return bad('Виправ ескіз: контур має бути простим, з 3–12 точок.')
+  if(n<3||n>16||sketch.length!==n||!simple(sketch))return bad('Виправ ескіз: контур має бути простим, з 3–16 точок.')
   const r=Array.from({length:n},(_,i)=>positive(radials[letter(i)])),d=sides.map(positive)
   for(let i=0;i<n;i++){if(!d[i])return bad(`Внеси ${label(i,(i+1)%n)}.`);if(!r[i])return bad(`Внеси ${letter(i)}0.`)}
   const ang:number[]=[]
@@ -214,7 +216,7 @@ export function solveReferencePolygon(sides:readonly (string|number)[],radials:R
 // The sketch is a guide, not a substitute for measured distances.
 export function suggestMissingDiagonals(sketch: GeometryPoint[], diagonals: Record<string,string|number>): string[] | null {
   const n=sketch.length
-  if(n<3||n>12||!simple(sketch))return null
+  if(n<3||n>16||!simple(sketch))return null
   const edge=(i:number,j:number)=>j-i===1||(i===0&&j===n-1)
   const key=(i:number,j:number)=>`${letter(i)}-${letter(j)}`
   function inside(p:GeometryPoint){let yes=false;for(let i=0,j=n-1;i<n;j=i++){const a=sketch[i],b=sketch[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)yes=!yes}return yes}

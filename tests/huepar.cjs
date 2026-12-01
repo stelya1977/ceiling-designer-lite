@@ -45,3 +45,5 @@ assert.equal(laserPatch(q,'diag:B-E',234.5).diagonals['B-E'],'2.345')
 assert.equal(laserPatch(q,'ref:A',100.4).reference0.A,'1.004')
 assert.equal(laserPatch({...q,reference0:undefined},'ref:A',100),null)
 console.log('Huepar: decoder, target validation, metric conversion, sequence and patch preservation passed')
+
+require('./geometry16.cjs')
