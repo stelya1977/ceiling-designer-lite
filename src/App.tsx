@@ -24,7 +24,7 @@ import {roomNeeds,consumableCostNeeds,type ObjectCosts,type CostNeed} from './ob
 import Consumables from './ConsumablesView'
 import {rulesFromCatalog,automaticNeeds,manualNeeds,LED_ID,type Consumable,type ConsumableNeed} from './consumables'
 import {reviseDeposit,assignDepositDate,kyivDay,type MoneyPart,type CashRow} from './financeMath'
-import type {PayrollEstimate} from './payrollMath'
+import {catalogPayrollOptions,type PayrollEstimate} from './payrollMath'
 import { consolidateMaterials, type InstallerMaterial } from './installerMaterials'
 import RoomComponents from './RoomComponents'
 import NumericInput from './NumericInput'
@@ -398,7 +398,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.60.3')
+        setUpdateAvailable(event.data.version !== '0.7.60.4')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -817,7 +817,7 @@ export default function App() {
 
   function estimateRows(project: Project, clientLabels=false) {
     return project.rooms.map(room => {
-      const curve=curveCharge(room),curveRow={label:'Заокруглення',quantity:curve.length,unit:'м',unitPrice:curve.price,amount:curve.amount}
+      const curve=curveCharge(room),curveRow={label:'Заокруглення',quantity:curve.length,unit:'м',unitPrice:curve.price,amount:curve.amount,payrollKey:'extra:curve'}
       if(room.pricing){const e=calculate(room.pricing,roomArea(room)||0,roomPerimeter(room)||0,clientLabels);return {room,rows:[...e.rows,...(curve.amount>0?[{label:`Заокруглення (${formatNumber(curve.length)} м)`,amount:curve.amount}]:[])],detailedRows:[...e.detailedRows,...(curve.amount>0?[curveRow]:[])],total:e.total+curve.amount}}
       const e = componentEstimate(room)
       const rows: { label: string; amount: number }[] = []
@@ -837,21 +837,21 @@ export default function App() {
       e.catalogItems.filter(item => Number(item.quantity || 0) > 0).forEach(item => rows.push({ label: `${item.name} (${item.quantity} ${item.unit})`, amount: Number(item.price || 0) * Number(item.quantity || 0) }))
       const c = {...defaultComponents(), ...(room.components || {})}
       const detailedRows: DetailedPriceRow[] = []
-      const detail = (label:string, quantity:number, unit:string, unitPrice:number, amount=quantity*unitPrice) => {if(amount>0)detailedRows.push({label,quantity,unit,unitPrice,amount})}
-      detail('Полотно MSD Premium',e.area,'м²',700,e.fabric)
-      detail(`Декоративна вставка (${c.insertColor==='black'?'чорна':'біла'})`,e.insertLength,'м',100,e.insert)
-      detail(clientLabels?`Парящий FLY, довжина ${clientLength(num(c.flyLength))}`:`ALUTAT FLY (монтаж ${formatNumber(num(c.flyLength))} м)`,Math.ceil(num(c.flyLength)/2)*2,'м',1200,e.fly)
-      detail('Кути FLY',num(c.flyCorners),'шт.',500,e.flyCornersCost)
-      detail('Блоки живлення FLY',num(c.flyPower),'шт.',1000,e.flyPower)
-      detail('Магнітні решітки FLY',num(c.flyGrilles),'шт.',900,e.flyGrilles)
-      detail(clientLabels?`Тіньовий UD, довжина ${clientLength(num(c.udLength))}`:'Тіньовий профіль UD',num(c.udLength),'м',500,e.ud)
-      detail('Кути UD',num(c.udCorners),'шт.',400,e.udCornersCost)
-      detail('Додаткові кути стандартного профілю',Math.max(0,Number(c.standardCorners || 4)-4),'шт.',400,e.standardCorners)
+      const detail = (label:string, quantity:number, unit:string, unitPrice:number, amount=quantity*unitPrice,payrollKey?:string) => {if(amount>0)detailedRows.push({label,quantity,unit,unitPrice,amount,...(payrollKey?{payrollKey}:{})})}
+      detail('Полотно MSD Premium',e.area,'м²',700,e.fabric,'catalog:fabric-msd')
+      detail(`Декоративна вставка (${c.insertColor==='black'?'чорна':'біла'})`,e.insertLength,'м',100,e.insert,'catalog:decorative-insert')
+      detail(clientLabels?`Парящий FLY, довжина ${clientLength(num(c.flyLength))}`:`ALUTAT FLY (монтаж ${formatNumber(num(c.flyLength))} м)`,Math.ceil(num(c.flyLength)/2)*2,'м',1200,e.fly,'catalog:alutat-fly')
+      detail('Кути FLY',num(c.flyCorners),'шт.',500,e.flyCornersCost,'extra:corner')
+      detail('Блоки живлення FLY',num(c.flyPower),'шт.',1000,e.flyPower,'extra:power')
+      detail('Магнітні решітки FLY',num(c.flyGrilles),'шт.',900,e.flyGrilles,'extra:grille')
+      detail(clientLabels?`Тіньовий UD, довжина ${clientLength(num(c.udLength))}`:'Тіньовий профіль UD',num(c.udLength),'м',500,e.ud,'catalog:shadow-ud')
+      detail('Кути UD',num(c.udCorners),'шт.',400,e.udCornersCost,'extra:corner')
+      detail('Додаткові кути стандартного профілю',Math.max(0,Number(c.standardCorners || 4)-4),'шт.',400,e.standardCorners,'extra:corner')
       e.skDetails.filter(item=>item.total>0).forEach((item,i)=>detail(clientLabels?`Карниз ALUTAT 3.0 №${i+1}, довжина ${clientLength(num(item.length))}, ${item.color==='white'?'білий':'чорний'}, ${clientLighting(item.ledEnabled??num(item.ledLength)>0,item.ledColor)} та аксесуари`:`Карниз SK 3.0 №${i+1} (${item.color==='white'?'білий':'чорний'}, ${formatNumber(num(item.length))} м) та аксесуари`,1,'компл.',item.total))
-      detail(clientLabels?`Світлова лінія FN-27, довжина ${clientLength(num(c.fn27Length))}`:`LED-профіль FN-27 (монтаж ${formatNumber(num(c.fn27Length))} м)`,Math.ceil(num(c.fn27Length)/2)*2,'м',2100,e.fn27)
-      detail('Блоки живлення FN-27',num(c.fn27Power),'шт.',1000,e.fn27Power)
-      detail('Магнітні решітки FN-27',num(c.fn27Grilles),'шт.',900,e.fn27Grilles)
-      e.catalogItems.forEach(item=>detail(clientLabels?clientComponentName(item.catalogId,item.name)+(item.unit==='м'?', довжина '+clientLength(num(item.quantity)):''):item.name,Number(item.quantity||0),item.unit,Number(item.price||0)))
+      detail(clientLabels?`Світлова лінія FN-27, довжина ${clientLength(num(c.fn27Length))}`:`LED-профіль FN-27 (монтаж ${formatNumber(num(c.fn27Length))} м)`,Math.ceil(num(c.fn27Length)/2)*2,'м',2100,e.fn27,'catalog:fn27')
+      detail('Блоки живлення FN-27',num(c.fn27Power),'шт.',1000,e.fn27Power,'extra:power')
+      detail('Магнітні решітки FN-27',num(c.fn27Grilles),'шт.',900,e.fn27Grilles,'extra:grille')
+      e.catalogItems.forEach(item=>detail(clientLabels?clientComponentName(item.catalogId,item.name)+(item.unit==='м'?', довжина '+clientLength(num(item.quantity)):''):item.name,Number(item.quantity||0),item.unit,Number(item.price||0),Number(item.quantity||0)*Number(item.price||0),'catalog:'+item.catalogId))
       if(curve.amount>0){rows.push({label:`Заокруглення (${formatNumber(curve.length)} м)`,amount:curve.amount});detailedRows.push(curveRow)}
       return { room, rows, detailedRows, total: rows.reduce((sum, row) => sum + row.amount, 0) }
     })
@@ -865,14 +865,14 @@ export default function App() {
     const lines=sections.flatMap(section=>{
       const room=section.room
       if(room.pricing){
-        const zero=room.pricing.items.filter(s=>num(s.quantity)>0&&num(s.item.price)===0).map(s=>({label:s.item.name,quantity:num(s.quantity),unit:s.item.unit,unitPrice:0,amount:0}))
+        const zero=room.pricing.items.filter(s=>num(s.quantity)>0&&num(s.item.price)===0).map(s=>({label:s.item.name,quantity:num(s.quantity),unit:s.item.unit,unitPrice:0,amount:0,payrollKey:'catalog:'+s.item.id}))
         return [...section.detailedRows,...zero]
       }
       const e=componentEstimate(room)
       const rows=section.detailedRows.filter(r=>!/^Карниз SK 3\.0 №/.test(r.label))
-      const detail=(label:string,quantity:number,unit:string,unitPrice:number)=>{if(quantity>0)rows.push({label,quantity,unit,unitPrice,amount:quantity*unitPrice})}
-      for(const item of e.skDetails){const name=`ALUTAT SK 3.0 (${item.color==='white'?'білий':'чорний'})`;detail(name,item.stock,'м',2200);if(item.ledEnabled??num(item.ledLength)>0)detail(`LED ${item.ledColor||'Тепле 3000K'} — ${name}`,num(item.ledLength),'м',250);detail(`Блоки живлення — ${name}`,num(item.power),'шт.',600);detail(`Магнітні решітки — ${name}`,num(item.grilles),'шт.',900)}
-      for(const item of e.catalogItems)if(num(item.price)===0)detail(item.name,num(item.quantity),item.unit,0)
+      const detail=(label:string,quantity:number,unit:string,unitPrice:number,payrollKey?:string)=>{if(quantity>0)rows.push({label,quantity,unit,unitPrice,amount:quantity*unitPrice,...(payrollKey?{payrollKey}:{})})}
+      for(const item of e.skDetails){const name=`ALUTAT SK 3.0 (${item.color==='white'?'білий':'чорний'})`;detail(name,item.stock,'м',2200,'catalog:alutat-sk30');if(item.ledEnabled??num(item.ledLength)>0)detail(`LED ${item.ledColor||'Тепле 3000K'} — ${name}`,num(item.ledLength),'м',250,'extra:led');detail(`Блоки живлення — ${name}`,num(item.power),'шт.',600,'extra:power');detail(`Магнітні решітки — ${name}`,num(item.grilles),'шт.',900,'extra:grille')}
+      for(const item of e.catalogItems)if(num(item.price)===0)detail(item.name,num(item.quantity),item.unit,0,'catalog:'+item.catalogId)
       return rows
     })
     return {total:projectPayment(project).total,lines}
@@ -1381,7 +1381,7 @@ export default function App() {
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.60.3</small>
+          <small>Версія 0.7.60.4</small>
         </div>
       </aside>
 
@@ -1394,7 +1394,7 @@ export default function App() {
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.60.3</small>
+            <small>v0.7.60.4</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
             {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
@@ -1419,7 +1419,7 @@ export default function App() {
           </div>
         </div>}
 
-        {ownerPage ? (cloud.session ? (ownerPage==='warehouse' ? <Warehouse key={warehouseTarget.nonce} initialTab={warehouseTarget.tab} initialProject={warehouseTarget.project} catalog={availableCatalog} rules={consumableRules} data={warehouseData} projects={demandProjects} onSave={saveWarehouse} onUpdate={updateWarehouse} onToggle={row=>saveWarehouse({...row,excluded:!row.excluded},row.quantity)} onOpen={id=>{const p=projects.find(p=>p.id===id);if(p){setOwnerPage(null);setProjectView('active');setActiveRoomId(null);setFinanceProjectId(null);setActive(p)}}} canEdit={!cloud.conflict&&(cloud.status==='Синхронізовано'||cloud.status.startsWith('Офлайн')||cloud.status.startsWith('Синхронізація'))} syncStatus={cloud.status}/> : ownerPage==='finance' ? <Finance key={cloud.session.user.id} owner={cloud.session.user.id} projects={projects.map(p=>({...p,...projectPayment(p)}))} areas={Object.fromEntries(projects.map(p=>[p.id,p.rooms.reduce((acc,r)=>{const a=actualRoomArea(r);return a!==null&&Number.isFinite(a)&&a>0?{...acc,known:acc.known+a}:{...acc,missing:acc.missing+1}},{known:0,missing:p.rooms.length?0:1})]))} costs={Object.fromEntries(projects.map(p=>{const {needs,warnings}=projectCostNeeds(p);return [p.id,projectBusinessCost(needs,warnings,p.objectCosts||{},availableCatalog,consumableRules,warehouseData,p.id)]}))} refusedTransport={projects.filter(p=>p.status==='Відмовлено'&&!p.completedAt&&p.rooms.length>0).map(p=>({id:p.id,client:p.client,day:projectDate(p),cost:transportTotal(p.objectCosts?.transport)?.cents??null}))} warehouse={warehouseData} onWarehouseUpdate={updateWarehouse} canEdit={!cloud.conflict&&(cloud.status==='Синхронізовано'||cloud.status.startsWith('Офлайн')||cloud.status.startsWith('Синхронізація'))} syncStatus={cloud.status} onOpen={openFinanceProject} onDate={dateLegacyPayment} onPayroll={()=>navigateOwner('payroll')}/> : (ownerPage==='staff'||ownerPage==='payroll') ? <StaffManager key={cloud.session.user.id+ownerPage} initialTab={ownerPage==='payroll'?'payroll':'team'} owner={cloud.session.user.id} estimate={payrollEstimate} labels={[...availableCatalog.map(v=>v.name),'Блоки живлення','Магнітні решітки','Монтаж світильників']}/> : <OwnerCalendar owner={cloud.session.user.id} onOpen={id=>{const p=projects.find(p=>p.id===id);if(!p){alert('Об’єкта немає в локальних даних. Спочатку синхронізуй програму.');return}setOwnerPage(null);setProjectView(p.archivedAt?'archive':'active');setActiveRoomId(null);setFinanceProjectId(null);setActive(p)}}/>) : <section className="content narrow"><p>Для цього розділу потрібен вхід у хмарний акаунт.</p></section>) : catalogPage ? (
+        {ownerPage ? (cloud.session ? (ownerPage==='warehouse' ? <Warehouse key={warehouseTarget.nonce} initialTab={warehouseTarget.tab} initialProject={warehouseTarget.project} catalog={availableCatalog} rules={consumableRules} data={warehouseData} projects={demandProjects} onSave={saveWarehouse} onUpdate={updateWarehouse} onToggle={row=>saveWarehouse({...row,excluded:!row.excluded},row.quantity)} onOpen={id=>{const p=projects.find(p=>p.id===id);if(p){setOwnerPage(null);setProjectView('active');setActiveRoomId(null);setFinanceProjectId(null);setActive(p)}}} canEdit={!cloud.conflict&&(cloud.status==='Синхронізовано'||cloud.status.startsWith('Офлайн')||cloud.status.startsWith('Синхронізація'))} syncStatus={cloud.status}/> : ownerPage==='finance' ? <Finance key={cloud.session.user.id} owner={cloud.session.user.id} projects={projects.map(p=>({...p,...projectPayment(p)}))} areas={Object.fromEntries(projects.map(p=>[p.id,p.rooms.reduce((acc,r)=>{const a=actualRoomArea(r);return a!==null&&Number.isFinite(a)&&a>0?{...acc,known:acc.known+a}:{...acc,missing:acc.missing+1}},{known:0,missing:p.rooms.length?0:1})]))} costs={Object.fromEntries(projects.map(p=>{const {needs,warnings}=projectCostNeeds(p);return [p.id,projectBusinessCost(needs,warnings,p.objectCosts||{},availableCatalog,consumableRules,warehouseData,p.id)]}))} refusedTransport={projects.filter(p=>p.status==='Відмовлено'&&!p.completedAt&&p.rooms.length>0).map(p=>({id:p.id,client:p.client,day:projectDate(p),cost:transportTotal(p.objectCosts?.transport)?.cents??null}))} warehouse={warehouseData} onWarehouseUpdate={updateWarehouse} canEdit={!cloud.conflict&&(cloud.status==='Синхронізовано'||cloud.status.startsWith('Офлайн')||cloud.status.startsWith('Синхронізація'))} syncStatus={cloud.status} onOpen={openFinanceProject} onDate={dateLegacyPayment} onPayroll={()=>navigateOwner('payroll')}/> : (ownerPage==='staff'||ownerPage==='payroll') ? <StaffManager key={cloud.session.user.id+ownerPage} initialTab={ownerPage==='payroll'?'payroll':'team'} owner={cloud.session.user.id} estimate={payrollEstimate} options={catalogPayrollOptions(availableCatalog)}/> : <OwnerCalendar owner={cloud.session.user.id} onOpen={id=>{const p=projects.find(p=>p.id===id);if(!p){alert('Об’єкта немає в локальних даних. Спочатку синхронізуй програму.');return}setOwnerPage(null);setProjectView(p.archivedAt?'archive':'active');setActiveRoomId(null);setFinanceProjectId(null);setActive(p)}}/>) : <section className="content narrow"><p>Для цього розділу потрібен вхід у хмарний акаунт.</p></section>) : catalogPage ? (
           <section className="content narrow">
             <div className="page-heading"><div><div className="eyebrow">ДОВІДНИК ВИРОБІВ</div><h1>Каталог комплектуючих</h1><p className="muted">Керування цінами продажу та закупівлі. Закупівельні ціни не змінюють кошторис клієнта. Дані зберігаються локально та синхронізуються після входу.</p></div></div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>

@@ -51,3 +51,5 @@ require('./geometry16.cjs')
 require('./printVertexLabels.cjs')
 
 require('./workflowStock.cjs')
+
+require('./payrollCatalog.cjs')
