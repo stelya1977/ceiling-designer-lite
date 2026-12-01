@@ -29,8 +29,9 @@ const norm=(s:string)=>s.trim().toLocaleLowerCase('uk-UA')
 export function legacyRuleFamily(prefix:string){
  const p=norm(prefix)
  if(['блок живлення','блоки живлення'].includes(p))return 'Блоки живлення'
- if(['монтаж люстри','монтаж люстр','кріплення під люстру','кріплення та встановлення люстри','встановлення люстри'].includes(p))return 'Монтаж люстри'
- if(['кріплення та встановлення світильників','монтаж світильників','встановлення світильників','монтаж точкових світильників','кріплення під точкові світильники','кріплення та встановлення точкових світильників','встановлення точкових світильників'].includes(p))return 'Монтаж світильників'
+ if(['монтаж люстри','монтаж люстр','кріплення під люстру','кріплення та встановлення люстри','встановлення люстри','кріплення люстр','кріплення люстри'].includes(p))return 'Кріплення люстр'
+ if(['монтаж точкових світильників','кріплення під точкові світильники','кріплення та встановлення точкових світильників','встановлення точкових світильників','кріплення точкових світильників','кріплення точкових'].includes(p))return 'Кріплення точкових світильників'
+ if(['кріплення та встановлення світильників','монтаж світильників','встановлення світильників'].includes(p))return 'Встановлення світильників'
  return prefix.trim()
 }
 export function legacyRuleGroups(rules:PayrollRule[]){
@@ -47,4 +48,16 @@ export function catalogPayrollOptions(catalog:readonly {id:string;name:string;un
  {key:'extra:corner',label:'Кути профілів',unit:'шт.',category:'Додаткові роботи та комплектуючі'},
  {key:'extra:led',label:'LED-підсвітка',unit:'м',category:'Додаткові роботи та комплектуючі'},
  {key:'extra:curve',label:'Заокруглення',unit:'м',category:'Додаткові роботи та комплектуючі'}]
+}
+
+// For the editor, display the rule which actually applies to the current catalog name.
+// Do not migrate ambiguous historical names into a different catalog item automatically.
+export function effectiveOptionRule(option:PayrollOption,rules:PayrollRule[]):PayrollRule|undefined{
+ const explicit=rules.find(r=>r.key===option.key)
+ if(explicit)return explicit
+ const labels=option.key==='extra:power'?['Блоки живлення','Блок живлення']:option.key==='extra:corner'?['Кути профілів']:option.key==='extra:led'?['LED-підсвітка']: [option.label]
+ const legacy=rules.filter(r=>!r.key&&r.prefix.trim()).sort((a,b)=>norm(b.prefix).length-norm(a.prefix).length)
+ const matches=labels.map(label=>legacy.find(r=>norm(label).startsWith(norm(r.prefix))))
+ const first=matches[0]
+ return first&&matches.every(r=>r&&r.mode===first.mode&&r.rate===first.rate)?first:undefined
 }
