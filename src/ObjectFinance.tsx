@@ -2,20 +2,21 @@ import Transport from './TransportView'
 import {transportTotal,type TransportSettings} from './transport'
 import type {Consumable,ConsumableNeed} from './consumables'
 import NumericInput from './NumericInput'
-import {costLines,costSignature,normalizeCostSignature,summarizeCosts,type CostNeed,type ObjectCosts} from './objectCost'
+import {projectMaterialLines,costSignature,normalizeCostSignature,summarizeCosts,type CostNeed,type ObjectCosts} from './objectCost'
 import type {CatalogItem} from './pricing'
 import type {actualMaterialCost} from './stockMovement'
 const money=(n:number)=>n.toLocaleString('uk-UA',{minimumFractionDigits:2,maximumFractionDigits:2})+' грн'
 const qty=(n:number)=>n.toLocaleString('uk-UA',{maximumFractionDigits:3})
 export default function ObjectFinance({needs,warnings,catalog,rules,adjustments,revenue,received,balance,value,onChange,actual,transportBase,lat,lng}:{transportBase?:TransportSettings;lat?:number|null;lng?:number|null;actual:ReturnType<typeof actualMaterialCost>;needs:CostNeed[];warnings:string[];catalog:CatalogItem[];rules:Consumable[];adjustments:{room:string;item:ConsumableNeed}[];revenue:number;received:number;balance:number;value:ObjectCosts;onChange:(v:ObjectCosts)=>void}){
  const signature=costSignature(needs),snapshot=value.snapshot,stale=!!snapshot&&normalizeCostSignature(snapshot.signature)!==normalizeCostSignature(signature)
- const current=costLines(needs,catalog,rules),lines=snapshot?snapshot.lines:current
+ const {current,lines,hasFabric,awaitingFabric}=projectMaterialLines(needs,catalog,rules,value)
  const summary=summarizeCosts(lines,revenue,value.wages,value.extra,!stale&&!warnings.length)
  const canFreeze=needs.length>0&&!warnings.length&&current.every(r=>r.amount!==null)
  const line=(label:string,v:string)=><div className="info-row"><span>{label}</span><b>{v}</b></div>
  return <div className="panel" style={{marginBottom:18,border:'1px solid #e5a900'}}><h2>Фінанси об’єкта · тільки для адміністратора</h2>
- <p className="muted">Розрахунок за потребою матеріалів, а не фактичним списанням зі складу. Для профілів із заданими довжинами планок враховується закупівля цілих планок по кожній позиції. Ціни беруться з каталогу до фіксації.</p>
+ <p className="muted">Розрахунок за потребою матеріалів, а не фактичним списанням зі складу. Для профілів із заданими довжинами планок враховується закупівля цілих планок по кожній позиції. Ціни комплектуючих беруться з каталогу до фіксації. Полотна — за рахунком виробника на весь об’єкт.</p>
  {line('Вартість замовлення зі знижкою',money(revenue))}{line('Отримано від клієнта',money(received))}{line('Залишок до оплати',money(balance))}
+ {hasFabric&&<div style={{margin:'12px 0',padding:12,border:'1px solid #647586',borderRadius:10}}><label style={{display:'grid',gap:6}}>Фактична вартість виготовлення всіх полотен, грн<NumericInput value={value.fabricCost} onChange={fabricCost=>onChange({...value,fabricCost})} placeholder="Очікує рахунку" commitOnBlur/></label>{awaitingFabric&&<p style={{color:'#ffd27a'}}>Очікує собівартості полотен.</p>}<small className="muted">Одна сума за весь об’єкт. Входить у собівартість один раз, не впливає на кошторис клієнта. Можна уточнити після фіксації комплектуючих.</small></div>}
  {warnings.map((w,i)=><p key={i} style={{color:'#ffd27a'}}>{w}</p>)}
  {stale&&<p style={{color:'#ffd27a'}}>Матеріали об’єкта змінилися після фіксації. Старий розрахунок збережено; для актуального результату перевір і зафіксуй новий.</p>}
  {snapshot?<p>Ціни зафіксовано: {new Date(snapshot.at).toLocaleString('uk-UA')}</p>:<p className="muted">Ціни ще не зафіксовано.</p>}

@@ -1,21 +1,21 @@
 import type {TransportRecord} from './transport'
 import {type Consumable,type ConsumableNeed,type Quantities} from './consumables'
 import {categoryOf,num,stockPlan,type CatalogItem,type PurchasePrices,type RoomPricing} from './pricing'
-export type CostNeed={roomId:string;room:string;itemId:string;label:string;quantity:number;unit:string;priceUnit:string;field:keyof PurchasePrices;consumable?:boolean}
+export type CostNeed={roomId:string;room:string;itemId:string;label:string;quantity:number;unit:string;priceUnit:string;field:keyof PurchasePrices;consumable?:boolean;fabric?:boolean}
 export type CostLine=CostNeed&{unitPrice:number|null;amount:number|null}
 export type CostSnapshot={at:string;signature:string;lines:CostLine[]}
-export type ObjectCosts={snapshot?:CostSnapshot;wages?:string;extra?:string;consumableQuantities?:Quantities;transport?:TransportRecord}
+export type ObjectCosts={snapshot?:CostSnapshot;fabricCost?:string;wages?:string;extra?:string;consumableQuantities?:Quantities;transport?:TransportRecord}
 export function priceValue(v:unknown):number|null {
  if(v==null||String(v).trim()==='')return null
  const n=Number(String(v).replace(',','.'));return Number.isFinite(n)&&n>=0?n:null
 }
 export function roomNeeds(roomId:string,room:string,p:RoomPricing,area:number,perimeter:number){
  const needs:CostNeed[]=[]
- const add=(v:CatalogItem,label:string,q:number,unit:string,field:keyof PurchasePrices='purchasePrice')=>{if(Number.isFinite(q)&&q>0)needs.push({roomId,room,itemId:v.id,label,quantity:Math.round(q*1e6)/1e6,unit,priceUnit:v.unit,field})}
+ const add=(v:CatalogItem,label:string,q:number,unit:string,field:keyof PurchasePrices='purchasePrice',fabric=false)=>{if(Number.isFinite(q)&&q>0)needs.push({roomId,room,itemId:v.id,label,quantity:Math.round(q*1e6)/1e6,unit,priceUnit:v.unit,field,...(fabric?{fabric:true}:{})})}
  const stock=(v:CatalogItem,q:number)=>v.unit==='м'?stockPlan(q,v.stockLength||'').length:q
  const used=p.items.filter(s=>categoryOf(s.item)==='Профілі'&&s.item.unit==='м').reduce((n,s)=>n+num(s.quantity),0)
  const standard=Math.max(0,perimeter-used)
- if(p.fabric)add(p.fabric,p.fabric.name,area,'м²')
+ if(p.fabric)add(p.fabric,p.fabric.name,area,'м²','purchasePrice',true)
  add(p.standard,p.standard.name,stock(p.standard,standard),'м')
  if(standard>0)add(p.standard,`Кути — ${p.standard.name}`,num(p.standardCorners),'шт.','cornerPurchasePrice')
  add(p.insert,`${p.insert.name} (${p.insertColor==='black'?'чорна':'біла'})`,p.insertOverride===''?standard:Math.min(standard,num(p.insertOverride)),'м')
@@ -48,4 +48,25 @@ export function summarizeCosts(lines:CostLine[],revenue:number,wages:unknown,ext
  const margin=complete?Math.round((revenue-known)*100)/100:null
  const profit=margin!==null&&labor!==null&&expenses!==null?Math.round((margin-labor-expenses)*100)/100:null
  return {missing,known,complete,margin,profit}
+}
+
+const FABRIC_INVOICE_ID='object:fabric-invoice'
+export function isFabricNeed(n:CostNeed,catalog:CatalogItem[]):boolean {
+ return !n.consumable&&n.field==='purchasePrice'&&(n.fabric===true||n.itemId==='fabric-msd'||n.itemId===FABRIC_INVOICE_ID||catalog.some(v=>v.id===n.itemId&&categoryOf(v)==='Полотна'))
+}
+// The manufacturer's invoice is per object, not per square metre. Replace the
+// original fabric lines in the calculation only; keep stored snapshots intact.
+export function invoiceMaterialLines(needs:CostNeed[],lines:CostLine[],catalog:CatalogItem[],value:ObjectCosts):CostLine[]{
+ const hasFabric=needs.some(n=>isFabricNeed(n,catalog))||lines.some(n=>isFabricNeed(n,catalog))||priceValue(value.fabricCost)!==null
+ const other=lines.filter(n=>!isFabricNeed(n,catalog))
+ if(!hasFabric)return other
+ const raw=priceValue(value.fabricCost),amount=raw===null?null:Math.round(raw*100)/100
+ return [...other,{roomId:'',room:'Весь об’єкт',itemId:FABRIC_INVOICE_ID,label:'Виготовлення полотен (рахунок виробника)',quantity:1,unit:'об’єкт',priceUnit:'об’єкт',field:'purchasePrice',fabric:true,unitPrice:amount,amount}]
+}
+export function projectMaterialLines(needs:CostNeed[],catalog:CatalogItem[],rules:Consumable[],value:ObjectCosts){
+ const current=invoiceMaterialLines(needs,costLines(needs,catalog,rules),catalog,value)
+ const lines=value.snapshot?invoiceMaterialLines(needs,value.snapshot.lines,catalog,value):current
+ const hasFabric=current.some(n=>n.itemId===FABRIC_INVOICE_ID)||lines.some(n=>n.itemId===FABRIC_INVOICE_ID)
+ const awaitingFabric=hasFabric&&priceValue(value.fabricCost)===null
+ return {current,lines,hasFabric,awaitingFabric}
 }

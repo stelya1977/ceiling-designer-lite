@@ -53,3 +53,7 @@ require('./printVertexLabels.cjs')
 require('./workflowStock.cjs')
 
 require('./payrollCatalog.cjs')
+
+require('./warehouseShared.cjs')
+
+require('./fabricCost.cjs')
