@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict'),ts=require('typescript'),fs=require('node:fs'),vm=require('node:vm')
+function load(path,imports={}){const mod={exports:{}};const c=ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020},reportDiagnostics:true});assert.equal(c.diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error).length,0);vm.runInNewContext(c.outputText,{exports:mod.exports,module:mod,require:(s)=>{if(s in imports)return imports[s];throw Error(s)}});return mod.exports}
+const g=load('src/measuredGeometry.ts'),h=load('src/huepar.ts')
+const pts=[[0,5],[0,0],[1,0],[1,-.5],[2,-.5],[2,.5],[3,.5],[3,-.3],[4,-.3],[4,.3],[5,.3],[5,0],[6,0],[6,5]].map(([x,y])=>({x,y}))
+const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),sides=pts.map((p,i)=>d(p,pts[(i+1)%pts.length]))
+let r=g.solveOrthogonalPolygon(sides,{},pts);assert.equal(r.ok,true,r.reason);assert.equal(r.points.length,14);assert.ok(r.maxError<1e-8)
+const keys=g.suggestMissingDiagonals(pts,{});assert.ok(keys);assert.equal(keys.length,11)
+const diagonals=Object.fromEntries(keys.map(k=>[k,d(pts[k.charCodeAt(0)-65],pts[k.charCodeAt(2)-65])]))
+r=g.solveMeasuredPolygon(sides,diagonals,pts);assert.equal(r.ok,true,r.reason);assert.equal(r.points.length,14)
+assert.equal(g.solveOrthogonalPolygon(sides.map((v,i)=>i===0?v+.2:v),{},pts).ok,false)
+const regular=Array.from({length:16},(_,i)=>({x:3*Math.cos(i*Math.PI/8),y:3*Math.sin(i*Math.PI/8)})),ss=regular.map((p,i)=>d(p,regular[(i+1)%16])),rr=Object.fromEntries(regular.map((p,i)=>[String.fromCharCode(65+i),3]))
+r=g.solveReferencePolygon(ss,rr,{},regular);assert.equal(r.ok,true,r.reason);assert.equal(r.points.length,16)
+const room={shape:'polygon',sides:pts.map((p,i)=>({id:String(i),label:String.fromCharCode(65+i),length:''}))}
+assert.equal(h.laserTargets(room).filter(t=>t.kind==='side').length,14);assert.equal(h.laserPatch(room,'side:13',2).sides[13].length,'0.02')
+console.log('Geometry: 14-corner orthogonal and triangulated contours, tolerance rejection, 16-corner radial, 14th BLE side passed')

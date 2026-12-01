@@ -397,7 +397,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.60-test.2')
+        setUpdateAvailable(event.data.version !== '0.7.60.1-test.1')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -1303,7 +1303,7 @@ export default function App() {
   }
 
   function changeSideCount(room: Room, count: number) {
-    const safeCount = Math.max(3, Math.min(12, count))
+    const safeCount = Math.max(3, Math.min(16, count))
     if((roomHasFeatures(room)||room.reference0)&&!confirm('Зміна кількості кутів скине точку 0, дуги, заокруглення та внутрішні вирізи. Продовжити?'))return
     const old = room.sides
     const next = makeSides(safeCount).map((s, i) => ({
@@ -1380,7 +1380,7 @@ export default function App() {
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.60-test.2</small>
+          <small>Версія 0.7.60.1-test.1</small>
         </div>
       </aside>
 
@@ -1393,7 +1393,7 @@ export default function App() {
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.60-test.2</small>
+            <small>v0.7.60.1-test.1</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
             {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
@@ -1849,7 +1849,7 @@ export default function App() {
                 <label style={labelStyle}>Кількість кутів
                   <select style={inputStyle} value={activeRoom.sides.length || 4}
                     onChange={e => changeSideCount(activeRoom, Number(e.target.value))}>
-                    {Array.from({length:10},(_,i)=>i+3).map(n=><option key={n} value={n}>{n} кутів</option>)}
+                    {Array.from({length:14},(_,i)=>i+3).map(n=><option key={n} value={n}>{n} кутів</option>)}
                   </select>
                 </label>
 

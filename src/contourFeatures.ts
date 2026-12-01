@@ -22,7 +22,7 @@ function near(a:P,b:P,c:P){const d=sub(b,a),t=Math.max(0,Math.min(1,dot(sub(c,a)
 function overlap(a:P[],b:P[]){for(let i=0;i<a.length;i++)for(let j=0;j<b.length;j++){const p=a[i],q=a[(i+1)%a.length],r=b[j],s=b[(j+1)%b.length];if(hit(p,q,r,s)||near(p,q,r)<0.002||near(r,s,p)<0.002)return true}return false}
 function metrics(s:Segment[]){return {area:Math.abs(s.reduce((a,v)=>a+cross(v.a,v.b)/2+(v.r&&v.theta?v.r*v.r*(v.theta-Math.sin(v.theta))/2:0),0)),perimeter:s.reduce((a,v)=>a+(v.r&&v.theta?v.r*Math.abs(v.theta):dist(v.a,v.b)),0)}}
 export function buildContour(base:P[],f:Features):ContourResult{
- const n=base.length;if(n<3||n>12||base.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y))||!simple(base))return fail('Спочатку побудуй правильний базовий контур.')
+ const n=base.length;if(n<3||n>16||base.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y))||!simple(base))return fail('Спочатку побудуй правильний базовий контур.')
  const winding=Math.sign(signed(base)), rounds=new Map<number,Segment>(),arcs=new Map<number,Segment>();const entry=base.slice(),exit=base.slice()
  for(const v of f.rounds||[]){const i=v.corner,r=pos(v.radius);if(!Number.isInteger(i)||i<0||i>=n||rounds.has(i)||!r)return fail('Вкажи додатний радіус для кожного заокруглення.')
   const p=base[i],u=unit(sub(p,base[(i+n-1)%n])),w=unit(sub(base[(i+1)%n],p)),theta=Math.atan2(cross(u,w),dot(u,w));if(Math.abs(theta)<eps||Math.abs(theta)>Math.PI-eps)return fail(`Кут ${letter(i)} не можна заокруглити.`)
