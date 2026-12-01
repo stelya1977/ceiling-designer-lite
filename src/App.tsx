@@ -28,6 +28,8 @@ import type {PayrollEstimate} from './payrollMath'
 import { consolidateMaterials, type InstallerMaterial } from './installerMaterials'
 import RoomComponents from './RoomComponents'
 import NumericInput from './NumericInput'
+import LaserMeasurements from './LaserMeasurements'
+import {laserPatch} from './huepar'
 import { metresToCm, cmToMetres, formatCm } from './measurementUnits'
 import { measurementTolerance, suggestMissingDiagonals, solveOrthogonalPolygon, solveMeasuredPolygon, solveReferencePolygon, previewReference, fitDrawing, rectangleDrawing, type GeometryResult, type ReferenceResult } from './measuredGeometry'
 import { outerCurveLength, buildContour, contourDrawing, containsContourPoint, hasFeatures, type Features, type ContourResult, type Cutout } from './contourFeatures'
@@ -395,7 +397,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.59')
+        setUpdateAvailable(event.data.version !== '0.7.60-test.1')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -668,6 +670,16 @@ export default function App() {
       rooms: active.rooms.map(r => r.id === roomId ? { ...r, ...patch, ...(patch.contourFeatures&&(patch.contourFeatures.rounds?.length||patch.contourFeatures.arcs?.length)&&r.curvePrice===undefined&&patch.curvePrice===undefined?{curvePrice:defaultCurvePrice}:{}) } : r)
     }
     syncProject(updated)
+  }
+
+  // Only the currently mounted room can receive Bluetooth measurements. Apply to latest state, not a captured room.
+  function applyLaser(projectId:string,roomId:string,target:string,cm:number) {
+    const apply=(p:Project):Project=>{
+      if(p.id!==projectId)return p
+      return {...p,rooms:p.rooms.map(r=>{if(r.id!==roomId)return r;const patch=laserPatch(r,target,cm);return patch?{...r,...patch}:r})}
+    }
+    setActive(prev=>prev?apply(prev):prev)
+    setProjects(prev=>prev.map(apply))
   }
 
   function updateVertex(room: Room, index: number, point: Point) {
@@ -1368,7 +1380,7 @@ export default function App() {
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.59</small>
+          <small>Версія 0.7.60-test.1</small>
         </div>
       </aside>
 
@@ -1381,7 +1393,7 @@ export default function App() {
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.59</small>
+            <small>v0.7.60-test.1</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
             {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
@@ -1777,6 +1789,7 @@ export default function App() {
               <p className="muted">Цей напис з’явиться в центрі креслення та в завданні монтажникам.</p>
             </div>
 
+            <LaserMeasurements key={active.id+'|'+activeRoom.id+'|'+activeRoom.shape+'|'+activeRoom.sides.map(s=>s.id).join(',')+'|'+(cloud.session?.user.id||'local')} room={activeRoom} points={drawingPoints(activeRoom)} reference={referenceDrawing(activeRoom,drawingPoints(activeRoom),true)} onMeasure={(target,cm)=>applyLaser(active.id,activeRoom.id,target,cm)}/>
             {activeRoom.shape === 'rectangle' ? (
               <div style={panelStyle}>
                 <h2 style={{ marginTop: 0 }}>Розміри приміщення</h2>

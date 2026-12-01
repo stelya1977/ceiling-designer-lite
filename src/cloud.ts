@@ -3,8 +3,8 @@ import { createClient, type Session } from '@supabase/supabase-js'
 
 // The publishable key is intended for browser use. Row-level security is required.
 export const supabase = createClient(
-  'https://geusdieajvcnuzgbaygj.supabase.co',
-  'sb_publishable_kwJarKeqWLeGlSgVU8ToIA_MUHUHHnb'
+  'https://qxsjdgeshslqpenvyonw.supabase.co',
+  'sb_publishable_WK29h-WihudFXyrQ2mftRg_KlV0Nww8'
 )
 const META = 'nsk-ceiling-cloud-v1'
 type Workspace<P, C> = { projects: P[]; catalog: C[] }
