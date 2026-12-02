@@ -3,8 +3,8 @@ import {useCallback,useEffect,useState} from 'react'
 import {Bell} from 'lucide-react'
 import {supabase} from './cloud'
 type Notice={id:string;kind:string;title:string;body:string;project_id:string|null;created_at:string;read_at:string|null;push_state?:string}
-export default function OwnerNotifications({owner,onOpen}:{owner:string;onOpen:(id:string)=>boolean}){
- const [open,setOpen]=useState(false),[rows,setRows]=useState<Notice[]>([]),[count,setCount]=useState(0),[error,setError]=useState('');
+export default function OwnerNotifications({owner,onOpen,open,setOpen}:{owner:string;onOpen:(id:string)=>boolean;open:boolean;setOpen:React.Dispatch<React.SetStateAction<boolean>>}){
+ const [rows,setRows]=useState<Notice[]>([]),[count,setCount]=useState(0),[error,setError]=useState('');
  const refresh=useCallback(async()=>{if(!navigator.onLine)return;try{const [r,c]=await Promise.all([supabase.from('ceiling_owner_notices').select('*').eq('owner_id',owner).order('created_at',{ascending:false}).limit(100),supabase.from('ceiling_owner_notices').select('id',{count:'exact',head:true}).eq('owner_id',owner).is('read_at',null)]);if(r.error||c.error)throw r.error||c.error;setRows((r.data||[]) as Notice[]);setCount(c.count||0);setError('')}catch(e){setError(e instanceof Error?e.message:(e as {message?:string})?.message||String(e))}},[owner]);
  useEffect(()=>{void refresh();const tick=()=>{if(!document.hidden)void refresh()};const timer=window.setInterval(tick,15000);window.addEventListener('focus',tick);window.addEventListener('online',tick);return()=>{clearInterval(timer);window.removeEventListener('focus',tick);window.removeEventListener('online',tick)}},[refresh]);
  useEffect(()=>{const msg=(e:MessageEvent)=>{if(e.source===navigator.serviceWorker?.controller&&e.data?.type==='CEILING_OPEN_NOTIFICATIONS'){setOpen(true);void refresh()}};navigator.serviceWorker?.addEventListener('message',msg);if(new URLSearchParams(location.search).get('notifications')==='1')setOpen(true);return()=>navigator.serviceWorker?.removeEventListener('message',msg)},[refresh]);

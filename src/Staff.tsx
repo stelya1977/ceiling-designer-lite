@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode, type FormEvent } from 'react'
+import {usePageHistory} from './usePageHistory'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from './cloud'
 import TeamChat,{ChatUnreadBadge,useChatOwner,useChatUnread} from './TeamChat'
@@ -27,7 +28,7 @@ const paymentError=(e:unknown)=>{const msg=errText(e);if(/Mark participation fir
 const cachedOwner='nsk-ceiling-verified-owner-v1'
 function localOwner(uid:string){try{return localStorage.getItem(cachedOwner)===uid}catch{return false}}
 function rememberOwner(uid:string){try{localStorage.setItem(cachedOwner,uid)}catch{}}
-function Shell({children}:{children:ReactNode}){return <main className="content narrow" style={{margin:'0 auto',maxWidth:850,padding:20}}><div className="eyebrow">НСК · CEILING DESIGNER PRO 0.7.61.3</div>{children}</main>}
+function Shell({children}:{children:ReactNode}){return <main className="content narrow" style={{margin:'0 auto',maxWidth:850,padding:20}}><div className="eyebrow">НСК · CEILING DESIGNER PRO 0.7.61.4</div>{children}</main>}
 export function AccountGate({children}:{children:ReactNode}){
   const [session,setSession]=useState<Session|null>(null),[ready,setReady]=useState(false)
   const [access,setAccess]=useState<{uid:string;role:'owner'|'worker'|'observer'|'denied';name:string}|null>(null),[error,setError]=useState(''),[retry,setRetry]=useState(0)
@@ -90,6 +91,7 @@ function WorkerPortal({name,uid,onLogout,previewOwner}:{name:string;uid:string;o
   const readOnly=!!previewOwner
   const [jobs,setJobs]=useState<Job[]>([]),[balances,setBalances]=useState<Record<string,number>>({}),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const [tab,setTab]=useState<'active'|'calendar'|'archive'|'days'|'payroll'|'notifications'|'chat'>(()=>!previewOwner&&new URLSearchParams(window.location.search).has('chat')?'chat':new URLSearchParams(window.location.search).has('notifications')?'notifications':'active'),[selected,setSelected]=useState(''),[today,setToday]=useState(kyivDate()),[month,setMonth]=useState(kyivDate().slice(0,7)),[day,setDay]=useState(''),[online,setOnline]=useState(navigator.onLine)
+  usePageHistory({tab,selected,day},next=>{setTab(next.tab);setSelected(next.selected);setDay(next.day)},!readOnly,{tab:'active',selected:'',day:''})
   const inbox=useWorkerInbox(uid,previewOwner)
   const teamOwner=useChatOwner(readOnly?undefined:uid)
   const chat=useChatUnread(teamOwner,readOnly?undefined:uid)

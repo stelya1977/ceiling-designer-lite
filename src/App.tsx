@@ -7,6 +7,7 @@ import {useCompanyDocuments,CompanyDocumentsPanel} from './CompanyDocumentsView'
 import {documentHeader,customerFooter,watermarkCss} from './companyDocuments'
 import {transportTotal} from './transport'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import {usePageHistory} from './usePageHistory'
 import { useCloud, supabase } from './cloud'
 import JobPhotos,{hasJobPhotos} from './JobPhotos'
 import {ObserverEstimateButton} from './Observer'
@@ -399,7 +400,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.61.3')
+        setUpdateAvailable(event.data.version !== '0.7.61.4')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -457,6 +458,7 @@ export default function App() {
     })
   const companyDocs=useCompanyDocuments(cloud.session?.user.id)
   const [companySettingsOpen,setCompanySettingsOpen]=useState(false)
+  const [notificationsOpen,setNotificationsOpen]=useState(false)
   const [qrEnabled,setQrEnabled]=useState(false)
   const [qrMode,setQrMode]=useState<'balance'|'total'|'custom'>('balance')
   const [qrCustom,setQrCustom]=useState('')
@@ -1367,6 +1369,33 @@ export default function App() {
   const warehouseAlerts=useMemo(()=>stockAlerts(availableCatalog,consumableRules,warehouseData,demandProjects),[availableCatalog,consumableRules,warehouseData,demandProjects])
   function openAlertObject(id:string){const p=projects.find(p=>p.id===id);if(!p)return false;if(creating&&(client.trim()||phone.trim()||address.trim()||city.trim()||roomName.trim()||rooms.length)&&!confirm('Вийти зі створення об’єкта? Незбережена чернетка буде втрачена.'))return false;setOwnerPage(null);setCatalogPage(false);setCreating(false);setEstimateProject(null);setProjectView('active');setActiveRoomId(null);setFinanceProjectId(null);setActive(p);return true}
   function openAlertWarehouse(tab:'need'|'stock'|'buy',id='all'){if(!navigateOwner('warehouse'))return false;setWarehouseTarget(v=>({tab,project:id,nonce:v.nonce+1}));return true}
+  const navRoute={
+    ownerPage,catalogPage,projectView,
+    catalogCategory:catalogPage?catalogCategory:null,consumables:catalogPage&&consumablesPage,
+    activeId:!ownerPage&&!catalogPage?active?.id||null:null,
+    roomId:!ownerPage&&!catalogPage&&!estimateProject?activeRoom?.id||null:null,
+    section:!ownerPage&&!catalogPage&&!estimateProject&&activeRoom?roomSection:null,
+    estimateId:!ownerPage&&!catalogPage?estimateProject?.id||null:null,
+    creating:!ownerPage&&!catalogPage&&creating,
+    financeId:!ownerPage&&!catalogPage&&!estimateProject&&!activeRoom?financeProjectId:null,
+    location:!!(active&&locationOpen),settings:companySettingsOpen,notifications:notificationsOpen,
+    discount:!!estimateProject&&discountOpen
+  }
+  usePageHistory(navRoute,next=>{
+    if(creating&&!next.creating&&(client.trim()||phone.trim()||address.trim()||city.trim()||roomName.trim()||rooms.length)&&!confirm('Вийти зі створення об’єкта? Незбережена чернетка буде втрачена.'))return false
+    const p=next.activeId?projects.find(x=>x.id===next.activeId)||null:null
+    const draftExists=!!(client.trim()||phone.trim()||address.trim()||city.trim()||roomName.trim()||rooms.length)
+    const draft=next.creating&&draftExists
+    const est=next.estimateId==='Чернетка'&&draft?{id:'Чернетка',client:client.trim(),phone:phone.trim(),address:address.trim(),city:city.trim(),status:'Чернетка' as const,created:new Date().toISOString(),measurementDate,rooms}:projects.find(x=>x.id===next.estimateId)||null
+    setOwnerPage(next.ownerPage);setCatalogPage(next.catalogPage);setProjectView(next.projectView)
+    if(next.catalogCategory){setCatalogCategory(next.catalogCategory);setConsumablesPage(next.consumables)}
+    setActive(p);setActiveRoomId(p?.rooms.some(r=>r.id===next.roomId)?next.roomId:null)
+    if(next.section)setRoomSection(next.section)
+    setCreating(draft);setEstimateProject(est);setEstimateReturnToCreate(est?.id==='Чернетка')
+    setFinanceProjectId(p&&next.financeId===p.id?p.id:null);setLocationOpen(!!p&&next.location)
+    setCompanySettingsOpen(next.settings);setNotificationsOpen(next.notifications);setDiscountOpen(!!est&&next.discount)
+    return true
+  },true,{...navRoute,ownerPage:null,catalogPage:false,projectView:'active',catalogCategory:null,consumables:false,activeId:null,roomId:null,section:null,estimateId:null,creating:false,financeId:null,location:false,settings:false,notifications:false,discount:false})
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -1389,7 +1418,7 @@ export default function App() {
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.61.3</small>
+          <small>Версія 0.7.61.4</small>
         </div>
       </aside>
 
@@ -1397,12 +1426,12 @@ export default function App() {
         <header className="topbar">
           <div className="mobile-brand">НСК <span>CEILING DESIGNER PRO</span></div>
           {cloud.session&&<button className="icon-button" title="Налаштування документів" onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/></button>}
-          {cloud.session&&<OwnerNotifications key={cloud.session.user.id} owner={cloud.session.user.id} onOpen={openAlertObject}/>}
+          {cloud.session&&<OwnerNotifications key={cloud.session.user.id} owner={cloud.session.user.id} onOpen={openAlertObject} open={notificationsOpen} setOpen={setNotificationsOpen}/>}
           {cloud.session&&<StockAlertButton alerts={warehouseAlerts} stale={!!cloud.conflict||!networkOnline||cloud.status!=='Синхронізовано'} onObject={openAlertObject} onWarehouse={openAlertWarehouse}/>}
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.61.3</small>
+            <small>v0.7.61.4</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
             {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
