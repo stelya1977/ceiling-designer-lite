@@ -401,7 +401,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.63.4')
+        setUpdateAvailable(event.data.version !== '0.7.63.5')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -504,6 +504,7 @@ export default function App() {
     setOwnerPage(null);setProjectView(view);setCatalogPage(false);setCreating(false);setEstimateProject(null);setFinanceProjectId(null);setActive(null);setActiveRoomId(null);setQuery('')
   }
   const chat=useChatUnread(cloud.session?.user.id,cloud.session?.user.id)
+  const [ownerCallToggle,setOwnerCallToggle]=useState(0)
   function navigateOwner(page:'staff'|'mounts'|'finance'|'warehouse'|'payroll'|'chat') {
     if(creating && (client.trim()||phone.trim()||address.trim()||city.trim()||roomName.trim()||rooms.length) && !confirm('Вийти зі створення об’єкта? Незбережена чернетка буде втрачена.'))return
     setOwnerPage(page);setCatalogPage(false);setCreating(false);setEstimateProject(null);setFinanceProjectId(null);setActive(null);setActiveRoomId(null);setQuery('');if(page==='warehouse')setWarehouseTarget(v=>({tab:'need',project:'all',nonce:v.nonce+1}));return true
@@ -1413,18 +1414,18 @@ export default function App() {
           <button className={`nav-item ${(ownerPage==='staff'||ownerPage==='payroll')?'active':''}`} onClick={()=>navigateOwner('staff')}><ClipboardList size={18}/>Працівники</button>
           <button className={`nav-item ${ownerPage==='finance'?'active':''}`} onClick={()=>navigateOwner('finance')}><ClipboardList size={18}/>Фінанси</button>
           <button className={`nav-item ${ownerPage==='warehouse'?'active':''}`} onClick={()=>navigateOwner('warehouse')}><WarehouseIcon size={18}/>Склад</button>
-          <button className={`nav-item ${ownerPage==='chat'?'active':''}`} onClick={()=>navigateOwner('chat')}><span aria-hidden>💬</span>Чат<ChatUnreadBadge count={chat.unread}/></button><button className="nav-item" disabled><ClipboardList size={18}/>Кошториси</button>
+          <button className="nav-item" disabled><ClipboardList size={18}/>Кошториси</button>
         </nav>
         <div className="sidebar-bottom">
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.63.4</small>
+          <small>Версія 0.7.63.5</small>
         </div>
       </aside>
 
       <main className="main">
-        {cloud.session&&<TeamCalls key={cloud.session.user.id} owner={cloud.session.user.id} uid={cloud.session.user.id}/>}
+        {cloud.session&&<div className="owner-communication"><div className="owner-communication-row"><button type="button" className={`button ${ownerPage==='chat'?'primary':'secondary'}`} onClick={()=>navigateOwner('chat')}><span aria-hidden>💬</span> Чат<ChatUnreadBadge count={chat.unread}/></button><button type="button" className="button secondary" onClick={()=>setOwnerCallToggle(v=>v+1)}><span aria-hidden>📞</span> Дзвінки</button></div><TeamCalls key={cloud.session.user.id} owner={cloud.session.user.id} uid={cloud.session.user.id} hideToggle toggleRequest={ownerCallToggle}/></div>}
         <header className="topbar">
           <div className="mobile-brand">НСК <span>CEILING DESIGNER PRO</span></div>
           {cloud.session&&<button className="icon-button" title="Налаштування документів" onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/></button>}
@@ -1433,7 +1434,7 @@ export default function App() {
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.63.4</small>
+            <small>v0.7.63.5</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
             {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
