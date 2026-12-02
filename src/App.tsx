@@ -42,7 +42,7 @@ import { activeStatuses, localDate, projectDate, payment, archive, restore, matc
 import { categories, categoryOf, effectiveCatalog, newPricing, newSelection, calculate, clientComponentName, clientLength, clientLighting, snapshot, stockPlan, num, type DetailedPriceRow, type CatalogCategory, type CatalogItem, type RoomPricing, type Unit } from './pricing'
 import {
   Plus, Search, ChevronRight, House, ClipboardList, Layers3, Settings,
-  X, ArrowLeft, Trash2, Ruler, RotateCcw, MapPin, Navigation, ImagePlus, Pencil, Sparkles, Download, Archive, CalendarDays, Warehouse as WarehouseIcon
+  X, ArrowLeft, Trash2, Ruler, RotateCcw, Maximize2, Minimize2, RotateCw, MapPin, Navigation, ImagePlus, Pencil, Sparkles, Download, Archive, CalendarDays, Warehouse as WarehouseIcon
 } from 'lucide-react'
 
 // Keep NumericInput's decimal draft behavior while storing geometry in metres.
@@ -366,6 +366,8 @@ export default function App() {
   const [financeProjectId,setFinanceProjectId]=useState<string|null>(null)
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null)
   const [roomSection, setRoomSection] = useState<'measurements' | 'components' | 'visualization'>('measurements')
+  const [sketchFullRoom,setSketchFullRoom]=useState<string|null>(null)
+  const [sketchRotated,setSketchRotated]=useState(false)
   const [selectedVizTool, setSelectedVizTool] = useState('Карниз / ніша SK 3.0')
   const [pendingVizPoint, setPendingVizPoint] = useState<{ x: number; y: number } | null>(null)
   const [editingVizMarkId, setEditingVizMarkId] = useState<string | null>(null)
@@ -401,7 +403,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.63.7')
+        setUpdateAvailable(event.data.version !== '0.7.63.8')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -674,6 +676,10 @@ export default function App() {
   }
 
   const activeRoom = active?.rooms.find(r => r.id === activeRoomId)
+  const sketchFull=!!(activeRoom&&activeRoom.shape==='polygon'&&roomSection==='measurements'&&!ownerPage&&!catalogPage&&!estimateProject&&sketchFullRoom===activeRoom.id)
+  const rotatedSketch=sketchFull&&sketchRotated
+  useEffect(()=>{if(!sketchFull){setSketchRotated(false);return}const old=document.body.style.overflow;document.body.style.overflow='hidden';const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();setSketchFullRoom(null)}};window.addEventListener('keydown',key);return()=>{document.body.style.overflow=old;window.removeEventListener('keydown',key)}},[sketchFull])
+  useEffect(()=>{if(sketchFullRoom&&sketchFullRoom!==activeRoomId)setSketchFullRoom(null)},[activeRoomId,sketchFullRoom])
   const editorPoints=activeRoom&&activeRoom.shape==='polygon'?(activeRoom.geometryMode==='measured'?drawingPoints(activeRoom):sketchPoints(activeRoom)):[]
 
   function updateRoom(roomId: string, patch: Partial<Room>) {
@@ -1381,7 +1387,7 @@ export default function App() {
     creating:!ownerPage&&!catalogPage&&creating,
     financeId:!ownerPage&&!catalogPage&&!estimateProject&&!activeRoom?financeProjectId:null,
     location:!!(active&&locationOpen),settings:companySettingsOpen,notifications:notificationsOpen,
-    discount:!!estimateProject&&discountOpen
+    sketchFull,discount:!!estimateProject&&discountOpen
   }
   usePageHistory(navRoute,next=>{
     if(creating&&!next.creating&&(client.trim()||phone.trim()||address.trim()||city.trim()||roomName.trim()||rooms.length)&&!confirm('Вийти зі створення об’єкта? Незбережена чернетка буде втрачена.'))return false
@@ -1393,11 +1399,12 @@ export default function App() {
     if(next.catalogCategory){setCatalogCategory(next.catalogCategory);setConsumablesPage(next.consumables)}
     setActive(p);setActiveRoomId(p?.rooms.some(r=>r.id===next.roomId)?next.roomId:null)
     if(next.section)setRoomSection(next.section)
+    setSketchFullRoom(next.sketchFull&&next.section==='measurements'&&p?.rooms.some(r=>r.id===next.roomId&&r.shape==='polygon')?next.roomId:null)
     setCreating(draft);setEstimateProject(est);setEstimateReturnToCreate(est?.id==='Чернетка')
     setFinanceProjectId(p&&next.financeId===p.id?p.id:null);setLocationOpen(!!p&&next.location)
     setCompanySettingsOpen(next.settings);setNotificationsOpen(next.notifications);setDiscountOpen(!!est&&next.discount)
     return true
-  },true,{...navRoute,ownerPage:null,catalogPage:false,projectView:'active',catalogCategory:null,consumables:false,activeId:null,roomId:null,section:null,estimateId:null,creating:false,financeId:null,location:false,settings:false,notifications:false,discount:false})
+  },true,{...navRoute,ownerPage:null,catalogPage:false,projectView:'active',catalogCategory:null,consumables:false,activeId:null,roomId:null,section:null,estimateId:null,creating:false,financeId:null,location:false,settings:false,notifications:false,discount:false,sketchFull:false})
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -1420,7 +1427,7 @@ export default function App() {
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.63.7</small>
+          <small>Версія 0.7.63.8</small>
         </div>
       </aside>
 
@@ -1434,7 +1441,7 @@ export default function App() {
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.63.7</small>
+            <small>v0.7.63.8</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
             {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
@@ -1895,21 +1902,28 @@ export default function App() {
                 </label>
 
                 {geometryEditor(activeRoom)}
-                <div style={{ margin: '12px 0', padding: 12, background: '#1a2834', borderRadius: 10, touchAction: 'none' }}>
+                <div className={'sketch-editor'+(sketchFull?' sketch-editor-full':'')} role={sketchFull?'dialog':undefined} aria-modal={sketchFull||undefined} aria-label={sketchFull?'Креслення на весь екран':undefined}>
+                  <div className="sketch-toolbar">
+                    {sketchFull&&<b className="sketch-room-name">{activeRoom.name||'Креслення'}</b>}
+                    {sketchFull&&<button type="button" className="button secondary" aria-label="Повернути креслення на 90 градусів" onClick={()=>setSketchRotated(v=>!v)}><RotateCw size={17}/> Повернути</button>}
+                    <button type="button" className={'button '+(sketchFull?'primary':'secondary')} onClick={()=>{setSketchRotated(false);setSketchFullRoom(sketchFull?null:activeRoom.id)}}>{sketchFull?<Minimize2 size={17}/>:<Maximize2 size={17}/>} {sketchFull?'Готово':'На весь екран'}</button>
+                  </div>
+                  <div className="sketch-canvas">
                   <svg
-                    viewBox="0 0 360 230"
+                    viewBox={rotatedSketch?"0 0 230 360":"0 0 360 230"}
                     width="100%"
                     role="img"
                     aria-label="Редаговане креслення кімнати"
                     style={{ display: 'block', touchAction: 'none', userSelect: 'none' }}
                   >
+                    <g transform={rotatedSketch?'translate(230 0) rotate(90)':undefined}>
                     {(()=>{const feature=featureDrawing(activeRoom);return feature?<><path d={feature.path} fillRule="evenodd" fill="#33495b" stroke="#ffb900" strokeWidth="3"/>{feature.centers.map((p,i)=><text key={i} x={p.x} y={p.y} fill="#fff" textAnchor="middle" fontSize="12">В{i+1}</text>)}</>:<polygon points={editorPoints.map(v=>`${v.x},${v.y}`).join(' ')} fill="#33495b" stroke="#ffb900" strokeWidth="3" strokeLinejoin="round"/>})()}
                     {(()=>{const p=referenceDrawing(activeRoom,editorPoints,true);return p?<g pointerEvents="none">{editorPoints.map((v,i)=>Number(activeRoom.reference0?.[String.fromCharCode(65+i)])>0?<line key={i} x1={p.x} y1={p.y} x2={v.x} y2={v.y} stroke="#80c9ff" strokeWidth="1.2" strokeDasharray="5 4"/>:null)}<circle cx={p.x} cy={p.y} r="6" fill="#ff4545" stroke="#fff"/><text x={p.x+8} y={p.y-8} fontSize="16" fontWeight="bold" fill="#ff7777">0</text></g>:null})()}
                     {editorPoints.map((v, i, arr) => {
                       const next = arr[(i + 1) % arr.length]
                       const label = `${String.fromCharCode(65+i)}–${String.fromCharCode(65+((i+1)%arr.length))}`
                       return <g key={`side-${i}`}>
-                        <text x={(v.x+next.x)/2} y={(v.y+next.y)/2-8} textAnchor="middle" fill="#ffffff" fontSize="11">{label}</text>
+                        <text transform={rotatedSketch?`rotate(-90 ${(v.x+next.x)/2} ${(v.y+next.y)/2-8})`:undefined} x={(v.x+next.x)/2} y={(v.y+next.y)/2-8} textAnchor="middle" fill="#ffffff" fontSize="11" pointerEvents="none">{label}</text>
                       </g>
                     })}
                     {editorPoints.map((v, i) => (
@@ -1931,7 +1945,7 @@ export default function App() {
                             if (!(e.buttons || e.pressure > 0)) return
                             const svg = e.currentTarget.ownerSVGElement
                             if (!svg) return
-                            const matrix=svg.getScreenCTM();if(!matrix)return
+                            const matrix=e.currentTarget.getScreenCTM();if(!matrix)return
                             const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY
                             const local=p.matrixTransform(matrix.inverse())
                             const x = Math.max(12, Math.min(348, local.x))
@@ -1939,10 +1953,13 @@ export default function App() {
                             updateVertex(activeRoom, i, { x, y })
                           }}
                         />
-                        <text x={v.x+11} y={v.y-11} fill="#ffcf52" fontSize="14" fontWeight="bold">{String.fromCharCode(65+i)}</text>
+                        <text transform={rotatedSketch?`rotate(-90 ${v.x+11} ${v.y-11})`:undefined} x={v.x+11} y={v.y-11} fill="#ffcf52" fontSize="14" fontWeight="bold" pointerEvents="none">{String.fromCharCode(65+i)}</text>
                       </g>
                     ))}
+                    </g>
                   </svg>
+                  </div>
+                  {sketchFull&&<small className="sketch-help">{activeRoom.geometryMode==='measured'?'Контур за розмірами · лише перегляд':'Перетягуй жовті точки пальцем або мишею. «Готово» — повернення до замірів.'}</small>}
                 </div>
 
                 <h3 style={{ marginTop: 20 }}>Довжини сторін</h3>
