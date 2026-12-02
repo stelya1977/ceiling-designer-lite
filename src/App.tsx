@@ -27,7 +27,7 @@ import {reviseDeposit,assignDepositDate,kyivDay,type MoneyPart,type CashRow} fro
 import {catalogPayrollOptions,type PayrollEstimate} from './payrollMath'
 import { consolidateMaterials, type InstallerMaterial } from './installerMaterials'
 import RoomComponents from './RoomComponents'
-import TeamChat,{useChatUnread} from './TeamChat'
+import TeamChat,{ChatUnreadBadge,useChatUnread} from './TeamChat'
 import NumericInput from './NumericInput'
 import LaserMeasurements from './LaserMeasurements'
 import {laserPatch} from './huepar'
@@ -399,7 +399,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.61.1')
+        setUpdateAvailable(event.data.version !== '0.7.61.2')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -1383,13 +1383,13 @@ export default function App() {
           <button className={`nav-item ${(ownerPage==='staff'||ownerPage==='payroll')?'active':''}`} onClick={()=>navigateOwner('staff')}><ClipboardList size={18}/>Працівники</button>
           <button className={`nav-item ${ownerPage==='finance'?'active':''}`} onClick={()=>navigateOwner('finance')}><ClipboardList size={18}/>Фінанси</button>
           <button className={`nav-item ${ownerPage==='warehouse'?'active':''}`} onClick={()=>navigateOwner('warehouse')}><WarehouseIcon size={18}/>Склад</button>
-          <button className={`nav-item ${ownerPage==='chat'?'active':''}`} onClick={()=>navigateOwner('chat')}><span aria-hidden>💬</span>Чат{chat.unread>0?' ('+chat.unread+')':''}</button><button className="nav-item" disabled><ClipboardList size={18}/>Кошториси</button>
+          <button className={`nav-item ${ownerPage==='chat'?'active':''}`} onClick={()=>navigateOwner('chat')}><span aria-hidden>💬</span>Чат<ChatUnreadBadge count={chat.unread}/></button><button className="nav-item" disabled><ClipboardList size={18}/>Кошториси</button>
         </nav>
         <div className="sidebar-bottom">
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.61.1</small>
+          <small>Версія 0.7.61.2</small>
         </div>
       </aside>
 
@@ -1402,7 +1402,7 @@ export default function App() {
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.61.1</small>
+            <small>v0.7.61.2</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
             {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
