@@ -29,6 +29,7 @@ import {catalogPayrollOptions,type PayrollEstimate} from './payrollMath'
 import { consolidateMaterials, type InstallerMaterial } from './installerMaterials'
 import RoomComponents from './RoomComponents'
 import TeamChat,{ChatUnreadBadge,useChatUnread} from './TeamChat'
+import TeamCalls from './TeamCalls'
 import NumericInput from './NumericInput'
 import LaserMeasurements from './LaserMeasurements'
 import {laserPatch} from './huepar'
@@ -400,7 +401,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.62.2')
+        setUpdateAvailable(event.data.version !== '0.7.63')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -1418,11 +1419,12 @@ export default function App() {
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.62.2</small>
+          <small>Версія 0.7.63</small>
         </div>
       </aside>
 
       <main className="main">
+        {cloud.session&&<TeamCalls key={cloud.session.user.id} owner={cloud.session.user.id} uid={cloud.session.user.id}/>}
         <header className="topbar">
           <div className="mobile-brand">НСК <span>CEILING DESIGNER PRO</span></div>
           {cloud.session&&<button className="icon-button" title="Налаштування документів" onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/></button>}
@@ -1431,7 +1433,7 @@ export default function App() {
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.62.2</small>
+            <small>v0.7.63</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
             {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
