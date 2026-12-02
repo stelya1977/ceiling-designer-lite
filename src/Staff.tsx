@@ -27,7 +27,7 @@ const paymentError=(e:unknown)=>{const msg=errText(e);if(/Mark participation fir
 const cachedOwner='nsk-ceiling-verified-owner-v1'
 function localOwner(uid:string){try{return localStorage.getItem(cachedOwner)===uid}catch{return false}}
 function rememberOwner(uid:string){try{localStorage.setItem(cachedOwner,uid)}catch{}}
-function Shell({children}:{children:ReactNode}){return <main className="content narrow" style={{margin:'0 auto',maxWidth:850,padding:20}}><div className="eyebrow">НСК · CEILING DESIGNER PRO 0.7.61</div>{children}</main>}
+function Shell({children}:{children:ReactNode}){return <main className="content narrow" style={{margin:'0 auto',maxWidth:850,padding:20}}><div className="eyebrow">НСК · CEILING DESIGNER PRO 0.7.61.1</div>{children}</main>}
 export function AccountGate({children}:{children:ReactNode}){
   const [session,setSession]=useState<Session|null>(null),[ready,setReady]=useState(false)
   const [access,setAccess]=useState<{uid:string;role:'owner'|'worker'|'observer'|'denied';name:string}|null>(null),[error,setError]=useState(''),[retry,setRetry]=useState(0)
@@ -89,11 +89,11 @@ export function JobAssignment({owner,projectId,disabled,build,onAcceptCompletion
 function WorkerPortal({name,uid,onLogout,previewOwner}:{name:string;uid:string;onLogout:()=>void;previewOwner?:string}){
   const readOnly=!!previewOwner
   const [jobs,setJobs]=useState<Job[]>([]),[balances,setBalances]=useState<Record<string,number>>({}),[error,setError]=useState(''),[busy,setBusy]=useState(false)
-  const [tab,setTab]=useState<'active'|'calendar'|'archive'|'days'|'payroll'|'notifications'|'chat'>(()=>new URLSearchParams(window.location.search).has('notifications')?'notifications':'active'),[selected,setSelected]=useState(''),[today,setToday]=useState(kyivDate()),[month,setMonth]=useState(kyivDate().slice(0,7)),[day,setDay]=useState(''),[online,setOnline]=useState(navigator.onLine)
+  const [tab,setTab]=useState<'active'|'calendar'|'archive'|'days'|'payroll'|'notifications'|'chat'>(()=>!previewOwner&&new URLSearchParams(window.location.search).has('chat')?'chat':new URLSearchParams(window.location.search).has('notifications')?'notifications':'active'),[selected,setSelected]=useState(''),[today,setToday]=useState(kyivDate()),[month,setMonth]=useState(kyivDate().slice(0,7)),[day,setDay]=useState(''),[online,setOnline]=useState(navigator.onLine)
   const inbox=useWorkerInbox(uid,previewOwner)
   const teamOwner=useChatOwner(readOnly?undefined:uid)
   const chat=useChatUnread(teamOwner,readOnly?undefined:uid)
-  useEffect(()=>{if(readOnly)return;const open=(event:MessageEvent)=>{if(event.data?.type==='CEILING_OPEN_NOTIFICATIONS'){setSelected('');setTab('notifications');void inbox.refresh()}};navigator.serviceWorker?.addEventListener('message',open);return()=>navigator.serviceWorker?.removeEventListener('message',open)},[inbox.refresh,readOnly])
+  useEffect(()=>{if(readOnly)return;const open=(event:MessageEvent)=>{if(event.source!==navigator.serviceWorker?.controller)return;if(event.data?.type==='CEILING_OPEN_NOTIFICATIONS'){setSelected('');setTab('notifications');void inbox.refresh()}else if(event.data?.type==='CEILING_OPEN_CHAT'){setSelected('');setDay('');setTab('chat')}};navigator.serviceWorker?.addEventListener('message',open);return()=>navigator.serviceWorker?.removeEventListener('message',open)},[inbox.refresh,readOnly])
   const attendance=useAttendance({owner:online?previewOwner:undefined,worker:online?uid:undefined},today.slice(0,7)), history=useAttendance({owner:online&&tab==='days'?previewOwner:undefined,worker:online&&tab==='days'?uid:undefined},month)
   const keyOf=(j:Job)=>j.owner_id+'/'+j.project_id
   const marked=attendance.days.some(d=>d.work_day===today)

@@ -54,22 +54,23 @@ self.addEventListener('push', event => {
   let id = '', role = '', kind = '';
   try { const payload = event.data?.json(); id = payload?.id || ''; role = payload?.role || ''; kind = payload?.kind || ''; } catch {}
   const titles = {attendance:'Працівник на роботі',completed:'Об’єкт завершено',payment:'Отримано оплату',measurement:'Нагадування про замір',installation:'Нагадування про монтаж',test:'Тестове сповіщення'};
-  event.waitUntil(self.registration.showNotification(role === 'owner' ? 'НСК · ' + (titles[kind] || 'Нове сповіщення') : 'НСК · Нове сповіщення', {
-    body: role === 'owner' ? 'Відкрий програму, щоб переглянути деталі.' : 'Відкрий кабінет монтажника, щоб переглянути повідомлення.',
+  event.waitUntil(self.registration.showNotification(kind === 'chat' ? 'НСК · Чат команди' : role === 'owner' ? 'НСК · ' + (titles[kind] || 'Нове сповіщення') : 'НСК · Нове сповіщення', {
+    body: kind === 'chat' ? 'Нове повідомлення. Відкрий чат.' : role === 'owner' ? 'Відкрий програму, щоб переглянути деталі.' : 'Відкрий кабінет монтажника, щоб переглянути повідомлення.',
     icon: '/icon-192.png', badge: '/icon-192.png', tag: id ? 'nsk-' + id : 'nsk-push',
-    data: { path: '/?notifications=1' }
+    data: { path: kind === 'chat' ? '/?chat=1' : '/?notifications=1' }
   }));
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   event.waitUntil((async () => {
+    const chat = event.notification.data?.path === '/?chat=1';
     const tabs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const tab of tabs) {
       if (new URL(tab.url).origin === self.location.origin) {
-        await tab.focus(); tab.postMessage({ type: 'CEILING_OPEN_NOTIFICATIONS' }); return;
+        await tab.focus(); tab.postMessage({ type: chat ? 'CEILING_OPEN_CHAT' : 'CEILING_OPEN_NOTIFICATIONS' }); return;
       }
     }
-    await self.clients.openWindow('/?notifications=1');
+    await self.clients.openWindow(chat ? '/?chat=1' : '/?notifications=1');
   })());
 });
 self.addEventListener('fetch', event => {
