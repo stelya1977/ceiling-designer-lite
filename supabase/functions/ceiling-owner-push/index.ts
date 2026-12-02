@@ -34,7 +34,7 @@ async function getKeys(){
  if(!c.vapid_public||!c.vapid_private){diagnostic('keys-missing',new Error());throw new Error('Incomplete VAPID keys');}
  return {publicKey:c.vapid_public,privateKey:c.vapid_private};
 }
-const kinds=['attendance','completed','payment','measurement','installation'] as const;
+const kinds=['attendance','completed','payment','measurement','installation','chat'] as const;
 async function state(id:string,value:string){const r=await db.from('ceiling_owner_notices').update({push_state:value}).eq('id',id);if(r.error)throw r.error;}
 async function dispatch(id:string){
  const q=await db.from('ceiling_owner_notices').update({push_state:'sending',push_claimed_at:new Date().toISOString()}).eq('id',id).eq('push_state','queued').select('id,owner_id,kind').maybeSingle();if(q.error)throw q.error;if(!q.data)return;const n=q.data;
@@ -66,9 +66,9 @@ Deno.serve(async req=>{
  if(body.action==='key'){stage='vapid-key';const keys=await getKeys();return json({publicKey:keys.publicKey});}
  if(body.action==='subscribe'){
   stage='subscribe';
-  const s=body.subscription;const selected=body.kinds;if(!allowedEndpoint(s?.endpoint)||!validKey(s?.keys?.p256dh,65)||!validKey(s?.keys?.auth,16)||!Array.isArray(selected)||selected.length>5||!selected.every(k=>kinds.includes(k)))return json({error:'Некоректна підписка'},400);
+  const s=body.subscription;const selected=body.kinds;if(!allowedEndpoint(s?.endpoint)||!validKey(s?.keys?.p256dh,65)||!validKey(s?.keys?.auth,16)||!Array.isArray(selected)||selected.length>6||!selected.every(k=>kinds.includes(k)))return json({error:'Некоректна підписка'},400);
   // Never transfer an endpoint already registered to another account or the worker system.
-  const r=await db.rpc('ceiling_owner_register_push',{p_endpoint:s.endpoint,p256:s.keys.p256dh,p_auth:s.keys.auth,p_owner:uid,p_kinds:[...new Set(selected)]});if(r.error)throw r.error;if(!r.data)return json({error:'Створи нову підписку на цьому пристрої'},409);return json({ok:true});
+  let preferences=[...new Set<string>(selected)];if(body.chatPreferenceVersion!==1&&!preferences.includes('chat')){const previous=await db.from('ceiling_owner_push_devices').select('kinds').eq('owner_id',uid).eq('endpoint',s.endpoint).maybeSingle();if(previous.error)throw previous.error;if(!previous.data||previous.data.kinds.includes('chat'))preferences.push('chat');}const r=await db.rpc('ceiling_owner_register_push',{p_endpoint:s.endpoint,p256:s.keys.p256dh,p_auth:s.keys.auth,p_owner:uid,p_kinds:preferences});if(r.error)throw r.error;if(!r.data)return json({error:'Створи нову підписку на цьому пристрої'},409);return json({ok:true});
  }
  if(body.action==='test'){
   stage='test';
