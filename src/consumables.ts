@@ -1,4 +1,4 @@
-import {categoryOf,num,ledMaterialLength,type CatalogItem,type RoomPricing,type Unit} from './pricing'
+import {categoryOf,num,ledMaterialLength,stockPlan,type CatalogItem,type RoomPricing,type Unit} from './pricing'
 export type Method='step'|'point'|'metre'|'manual'
 export type Application={target:string;method:Exclude<Method,'manual'>;rate:string}
 export type Consumable={id:string;name:string;price:string;unit:Unit;method:Method;rate:string;targets:string[];active:boolean;applications?:Application[]}
@@ -32,10 +32,19 @@ export type ConsumableNeed={rule:Consumable;quantity:number;key:string;automatic
 function override(raw:unknown, fallback:number){if(raw==null||String(raw).trim()==='')return fallback;const n=Number(String(raw).replace(',','.'));return Number.isFinite(n)&&n>=0?n:fallback}
 function rounded(n:number){return Math.round(n*1e6)/1e6}
 function count(n:number,step:number){return Math.max(0,Math.ceil(n/step-1e-8))}
-function amount(a:Application|undefined,q:number,unit:Unit){
+// Piece-based rules use the same stock-bar plan as procurement for length-based items.
+// If a linear item has no stock lengths configured, one entered selection is one unit.
+export function applicationPieces(item:CatalogItem,q:number):number{
+ if(!(q>0))return 0
+ if(item.unit==='шт.')return q
+ if(item.unit!=='м')return 0
+ const bars=stockPlan(q,item.stockLength||'').bars
+ return bars.length?bars.reduce((sum,b)=>sum+b.count,0):1
+}
+function amount(a:Application|undefined,q:number,unit:Unit,pieces=0){
  if(!a||!q)return 0
  const rate=num(a.rate);if(!rate)return 0
- if(a.method==='point')return unit==='шт.'?q*rate:0
+ if(a.method==='point')return pieces*rate
  if(unit!=='м')return 0
  return a.method==='step'?count(q,rate/100):q*rate
 }
@@ -50,7 +59,7 @@ export function automaticNeeds(p:RoomPricing,perimeter:number,rules:Consumable[]
     const cat=categoryOf(item)
     // A specific product overrides a broad group, and FN-27 overrides its category.
     const selected=byTarget.get('item:'+item.id)||(item.id==='fn27'?byTarget.get('fn27'):undefined)||(cat==='Профілі'&&item.unit==='м'?byTarget.get('wall'):undefined)||(cat==='Карнизи'&&item.unit==='м'?byTarget.get('cornice'):undefined)||(cat==='Освітлення основне'&&item.unit==='шт.'?byTarget.get('lights'):undefined)
-    automatic+=amount(selected,q,item.unit)+amount(byTarget.get('led'),led,'м')
+    automatic+=amount(selected,q,item.unit,selected?.method==='point'?applicationPieces(item,q):0)+amount(byTarget.get('led'),led,'м')
    }
    const key=quantityKey(roomId,rule.id),quantity=rounded(rule.id===LED_ID?automatic:override(overrides[key],automatic))
    return automatic>0||quantity>0||overrides[key]!==undefined?[{rule,quantity,key,automatic:rounded(automatic)}]:[]

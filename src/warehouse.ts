@@ -2,7 +2,7 @@ import type {TransportSettings} from './transport'
 import type {OverheadData} from './overhead'
 import type {CostNeed} from './objectCost'
 import {priceValue,isFabricNeed} from './objectCost'
-import type {CatalogItem} from './pricing'
+import {CUSTOM_FABRIC_ID,type CatalogItem} from './pricing'
 import type {Consumable} from './consumables'
 import {incomingQuantity,supplyOrders,type SupplyOrder} from './incoming'
 import type {Supplier,Offer} from './procurement'
@@ -19,7 +19,7 @@ const serviceIds=new Set(['79c71d16-d50f-4f99-a7f9-cb4272d5b437','4c25bf71-4142-
 const lathId='48663def-3616-4ebf-8c62-2acc70833831'
 const sharedPower='shared:power',sharedGrille='shared:grille'
 function parseKey(key:string):unknown[]{try{const a=JSON.parse(key);return Array.isArray(a)?a:[]}catch{return []}}
-export function nonStockKey(key:string,catalog:CatalogItem[]=[]){const p=parseKey(key);return p[0]==='catalog'&&(serviceIds.has(String(p[1]))||(p[2]==='purchasePrice'&&(p[1]==='fabric-msd'||catalog.some(v=>v.id===p[1]&&v.category==='Полотна'))))}
+export function nonStockKey(key:string,catalog:CatalogItem[]=[]){const p=parseKey(key);return p[0]==='catalog'&&(serviceIds.has(String(p[1]))||(p[2]==='purchasePrice'&&(p[1]==='fabric-msd'||p[1]===CUSTOM_FABRIC_ID||catalog.some(v=>v.id===p[1]&&v.category==='Полотна'))))}
 export function canonicalStockKey(key:string){
  const p=parseKey(key)
  if(p[0]!=='catalog')return key

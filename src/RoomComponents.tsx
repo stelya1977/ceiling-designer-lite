@@ -1,5 +1,5 @@
 import NumericInput from './NumericInput'
-import { calculate, categoryOf, hasIncludedLed, ledMaterialLength, newSelection, num, snapshot, stockPlan, type CatalogItem, type RoomPricing, type Selection, type Category } from './pricing'
+import { calculate, categoryOf, CUSTOM_FABRIC_ID, newCustomFabric, hasIncludedLed, ledMaterialLength, newSelection, num, snapshot, stockPlan, type CatalogItem, type RoomPricing, type Selection, type Category } from './pricing'
 
 type Props = { curve?:{length:number;price:number;amount:number}; pricing: RoomPricing; catalog: CatalogItem[]; area: number | null; perimeter: number | null; onChange:(p:RoomPricing)=>void }
 const format=(n:number)=>n.toLocaleString('uk-UA',{maximumFractionDigits:2})
@@ -7,6 +7,8 @@ const money=(n:number)=>`${Math.round(n).toLocaleString('uk-UA')} ₴`
 export default function RoomComponents({pricing:p,catalog,area,perimeter,onChange,curve}:Props){
  const e=calculate(p,area||0,perimeter||0)
  const update=(patch:Partial<RoomPricing>)=>onChange({...p,...patch})
+ const custom=p.fabric?.id===CUSTOM_FABRIC_ID
+ const editFabric=(patch:Partial<CatalogItem>)=>{if(p.fabric?.id===CUSTOM_FABRIC_ID)update({fabric:{...p.fabric,...patch}})}
  const edit=(id:string,patch:Partial<Selection>)=>update({items:p.items.map(x=>x.id===id?{...x,...patch}:x)})
  const input=(label:string,value:string,change:(s:string)=>void,integer=false)=><label>{label}<NumericInput integer={integer} value={value} onChange={change}/></label>
  const add=(id:string)=>{const item=catalog.find(x=>x.id===id);if(item)update({items:[...p.items,newSelection(item,crypto.randomUUID())]})}
@@ -36,7 +38,7 @@ export default function RoomComponents({pricing:p,catalog,area,perimeter,onChang
   </div>
  }
  return <div style={{display:'grid',gap:16}}>
-  <div className="panel form-panel"><h2>Базова стеля</h2><label>Полотно<select value={p.fabric?.id||''} onChange={ev=>{const v=catalog.find(x=>x.id===ev.target.value);update({fabric:v?snapshot(v):null})}}><option value="">Без полотна</option>{catalog.filter(x=>categoryOf(x)==='Полотна').map(x=><option value={x.id} key={x.id}>{x.name} — {x.price} ₴/м²</option>)}{p.fabric&&!catalog.some(x=>x.id===p.fabric?.id)&&<option value={p.fabric.id}>{p.fabric.name} (збережене)</option>}</select></label><p className="muted">Площа: {area===null?'не визначена':`${format(area)} м²`}. Ціна в кімнаті: {p.fabric?.price||'0'} ₴/м²</p></div>
+  <div className="panel form-panel"><h2>Базова стеля</h2><label>Полотно<select value={p.fabric?.id||''} onChange={ev=>{if(ev.target.value===CUSTOM_FABRIC_ID){if(!custom)update({fabric:newCustomFabric(p.fabric?.price||catalog.find(x=>x.id==='fabric-msd')?.price||'700')});return}const v=catalog.find(x=>x.id===ev.target.value);update({fabric:v?snapshot(v):null})}}><option value="">Без полотна</option>{catalog.filter(x=>categoryOf(x)==='Полотна').map(x=><option value={x.id} key={x.id}>{x.name} — {x.price} ₴/м²</option>)}{p.fabric&&!custom&&!catalog.some(x=>x.id===p.fabric?.id)&&<option value={p.fabric.id}>{p.fabric.name} (збережене)</option>}<option value={CUSTOM_FABRIC_ID}>Інша плівка</option></select></label>{custom&&p.fabric&&<><label>Назва плівки<input value={p.fabric.name} placeholder="Назва плівки" onChange={ev=>editFabric({name:ev.target.value})} onBlur={ev=>editFabric({name:ev.target.value.trim()||'Інша плівка'})}/></label>{input('Ціна за м², грн',p.fabric.price,price=>editFabric({price}))}{p.fabric.price===''&&<p role="alert" style={{color:'#ffb4b4'}}>Вкажи ціну плівки за м² — інакше полотно не буде враховано у сумі.</p>}</>}<p className="muted">Площа: {area===null?'не визначена':`${format(area)} м²`}. Ціна в кімнаті: {p.fabric?.price||'0'} ₴/м²</p></div>
   <div className="panel form-panel"><h2>Стандартний профіль та вставка</h2><p>Периметр: {perimeter===null?'не визначений':`${format(perimeter)} м`}</p><p>Спеціальні профілі: {format(e.used)} м. Залишок стандартного профілю: <b>{format(e.standardLength)} м</b>.</p>{e.overrun&&<p role="alert" style={{color:'#ffb4b4'}}>Довжина периметральних профілів перевищує периметр. Перевір заміри.</p>}
     <p className="muted">{p.standard.name}: {p.standard.price} ₴/м · вставка: {p.insert.price} ₴/м</p>
     <label>Колір декоративної вставки<select value={p.insertColor} onChange={ev=>update({insertColor:ev.target.value as 'white'|'black'})}><option value="white">Біла</option><option value="black">Чорна</option></select></label>

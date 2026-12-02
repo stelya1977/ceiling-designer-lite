@@ -1,11 +1,12 @@
 {
   "name": "ceiling-designer-lite",
-  "version": "0.7.60.5",
+  "version": "0.7.60.6",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "dev": "vite"
+    "dev": "vite",
+    "prebuild": "node tests/custom-fabric-consumables.cjs"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

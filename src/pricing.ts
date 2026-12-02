@@ -28,6 +28,11 @@ export function snapshot(item: CatalogItem): CatalogItem {
   const { purchasePrice, cornerPurchasePrice, ledPurchasePrice, powerPurchasePrice, grillePurchasePrice, consumables, warehouse, ...sales } = item
   return {...sales,category:categoryOf(item)}
 }
+export const CUSTOM_FABRIC_ID='room-fabric-custom'
+// A room-specific fabric is a sales snapshot, not an automatically added catalog/warehouse item.
+export function newCustomFabric(price:string):CatalogItem {
+  return item(CUSTOM_FABRIC_ID,'Полотна','Інша плівка',price,'м²')
+}
 export function newPricing(catalog: CatalogItem[]): RoomPricing {
   const get = (id: string) => snapshot(catalog.find(v=>v.id===id) || baseItems.find(v=>v.id===id)!)
   return {fabric:get('fabric-msd'),standard:get('standard-profile'),insert:get('decorative-insert'),insertColor:'white',insertOverride:'',standardCorners:'4',items:[]}
