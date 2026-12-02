@@ -51,8 +51,22 @@ self.addEventListener('message', event => {
 });
 self.addEventListener('push', event => {
   // No client names, addresses, or payment amounts on a locked phone.
-  let id = '', role = '', kind = '';
-  try { const payload = event.data?.json(); id = payload?.id || ''; role = payload?.role || ''; kind = payload?.kind || ''; } catch {}
+  let id = '', role = '', kind = '', expires = 0;
+  try { const payload = event.data?.json(); id = payload?.id || ''; role = payload?.role || ''; kind = payload?.kind || ''; expires = Number(payload?.expires || 0); } catch {}
+  if (kind === 'call' || kind === 'missed_call') {
+    event.waitUntil((async () => {
+      const tag = 'nsk-call-' + id;
+      const missed = kind === 'missed_call' || (expires > 0 && Date.now() >= expires);
+      if (missed) for (const n of await self.registration.getNotifications({tag})) n.close();
+      await self.registration.showNotification(missed ? 'НСК · Пропущений дзвінок' : 'НСК · Вхідний дзвінок', {
+        body: missed ? 'Відкрий дзвінки, щоб переглянути історію.' : 'Натисни, щоб відкрити виклик.',
+        icon: '/icon-192.png', badge: '/icon-192.png', tag,
+        requireInteraction: !missed, renotify: !missed, vibrate: missed ? [200] : [300,200,300,200,300],
+        data: {path:'/?calls=1'}
+      });
+    })());
+    return;
+  }
   const titles = {attendance:'Працівник на роботі',completed:'Об’єкт завершено',payment:'Отримано оплату',measurement:'Нагадування про замір',installation:'Нагадування про монтаж',test:'Тестове сповіщення'};
   event.waitUntil(self.registration.showNotification(kind === 'chat' ? 'НСК · Чат команди' : role === 'owner' ? 'НСК · ' + (titles[kind] || 'Нове сповіщення') : 'НСК · Нове сповіщення', {
     body: kind === 'chat' ? 'Нове повідомлення. Відкрий чат.' : role === 'owner' ? 'Відкрий програму, щоб переглянути деталі.' : 'Відкрий кабінет монтажника, щоб переглянути повідомлення.',
@@ -64,13 +78,14 @@ self.addEventListener('notificationclick', event => {
   event.notification.close();
   event.waitUntil((async () => {
     const chat = event.notification.data?.path === '/?chat=1';
+    const calls = event.notification.data?.path === '/?calls=1';
     const tabs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const tab of tabs) {
       if (new URL(tab.url).origin === self.location.origin) {
-        await tab.focus(); tab.postMessage({ type: chat ? 'CEILING_OPEN_CHAT' : 'CEILING_OPEN_NOTIFICATIONS' }); return;
+        await tab.focus(); tab.postMessage({ type: calls ? 'CEILING_OPEN_CALLS' : chat ? 'CEILING_OPEN_CHAT' : 'CEILING_OPEN_NOTIFICATIONS' }); return;
       }
     }
-    await self.clients.openWindow(chat ? '/?chat=1' : '/?notifications=1');
+    await self.clients.openWindow(calls ? '/?calls=1' : chat ? '/?chat=1' : '/?notifications=1');
   })());
 });
 self.addEventListener('fetch', event => {
