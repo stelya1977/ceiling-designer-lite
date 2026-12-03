@@ -8,11 +8,11 @@ export const validUrl=(s:string)=>{try{const u=new URL(s);return ['https:','http
 export function saveSupplier(data:PurchasingData,supplier:Supplier):PurchasingData{return {...data,suppliers:[...data.suppliers.filter(s=>s.id!==supplier.id),supplier]}}
 export function saveOffer(data:PurchasingData,offer:Offer):PurchasingData{return {...data,offers:[...data.offers.filter(o=>o.id!==offer.id).map(o=>offer.preferred&&o.key===offer.key?{...o,preferred:false}:o),offer]}}
 const round=(x:number)=>Math.round(x*1e6)/1e6
-export function purchaseRows(rows:StockRow[],data:PurchasingData){return rows.filter(r=>!r.excluded&&r.needed>0&&(r.shortage===null||r.shortage>0)).map(row=>{
+export function purchaseRows(rows:StockRow[],data:PurchasingData,includeReserve=false){return rows.map(r=>includeReserve&&r.minimum&&r.replenish!==undefined?{...r,shortage:r.replenish}:r).filter(r=>!r.excluded&&(r.needed>0||includeReserve&&!!r.minimum)&&(r.shortage===null||r.shortage>0)).map(row=>{
  const options=data.offers.filter(o=>o.key===row.key&&data.suppliers.some(s=>s.id===o.supplierId&&s.active))
  const offer=options.find(o=>o.preferred)|| (options.length===1?options[0]:undefined)
  const supplier=data.suppliers.find(s=>s.id===offer?.supplierId&&s.active)
- const size=priceValue(offer?.pack),pack=size&&size>0?size:null
+ const size=priceValue(offer?.pack)??row.packSize,pack=size&&size>0?size:null
  const packs=row.shortage!==null&&pack?Math.ceil(row.shortage/pack-1e-9):null
  const quantity=row.shortage===null?null:pack?round(packs!*pack):row.shortage
  const price=priceValue(offer?.price)??row.unitPrice

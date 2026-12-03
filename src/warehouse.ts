@@ -9,9 +9,9 @@ import type {Supplier,Offer} from './procurement'
 import {reserved,netIssued,type Reservation,type Movement} from './stockMovement'
 
 export type StockEntry={key:string;label:string;unit:string;quantity:string;itemId?:string;field?:CostNeed['field'];consumable?:boolean;priceUnit?:string;manual?:boolean;excluded?:boolean}
-export type WarehouseData={entries:StockEntry[];suppliers?:Supplier[];offers?:Offer[];reservations?:Reservation[];movements?:Movement[];orders?:SupplyOrder[];minimums?:Record<string,string>;overhead?:OverheadData;transport?:TransportSettings}
+export type WarehouseData={entries:StockEntry[];suppliers?:Supplier[];offers?:Offer[];reservations?:Reservation[];movements?:Movement[];orders?:SupplyOrder[];minimums?:Record<string,string>;packSizes?:Record<string,string>;overhead?:OverheadData;transport?:TransportSettings}
 export type DemandProject={id:string;label:string;status:string;date?:string;needs:CostNeed[];warnings:string[]}
-export type StockRow=StockEntry&{needed:number;totalNeeded:number;onHand:number|null;shortage:number|null;totalShortage:number|null;unitPrice:number|null;reserved:number;ownReserved:number;free:number|null;planned:number;issued:number;incoming:number;physicalShortage:number|null;totalPhysicalShortage:number|null}
+export type StockRow=StockEntry&{needed:number;totalNeeded:number;onHand:number|null;shortage:number|null;totalShortage:number|null;unitPrice:number|null;reserved:number;ownReserved:number;free:number|null;planned:number;issued:number;incoming:number;physicalShortage:number|null;totalPhysicalShortage:number|null;packSize?:number|null;minimum?:number;projectedFree?:number|null;replenish?:number|null}
 const round=(n:number)=>Math.round(n*1e6)/1e6
 const variant=(n:CostNeed)=>n.consumable?'':(n.itemId==='decorative-insert'||n.itemId==='alutat-sk30'||/\((?:білий|чорний|біла|чорна)\)$/u.test(n.label))?(n.label.match(/\((білий|чорний|біла|чорна)\)$/u)?.[1]?.startsWith('біл')?'white':n.label.match(/\((чорний|чорна)\)$/u)?'black':'') : ''
 
@@ -44,10 +44,11 @@ export function normalizeWarehouse(data:WarehouseData,catalog:CatalogItem[]=[]):
  for(const r of data.reservations||[]){const key=canonicalStockKey(r.key),id=JSON.stringify([key,r.projectId]),old=reserves.get(id);reserves.set(id,{...r,key,quantity:mergeRound((old?.quantity||0)+r.quantity)})}
  const minimums:Record<string,string>={}
  for(const [k,v] of Object.entries(data.minimums||{})){const key=canonicalStockKey(k),n=priceValue(v);if(n!==null)minimums[key]=String(mergeRound((priceValue(minimums[key])||0)+n))}
+ const packSizes:Record<string,string>={},packConflicts=new Set<string>();for(const [k,v] of Object.entries(data.packSizes||{})){const key=canonicalStockKey(k),n=priceValue(v);if(n===null||n<=0||packConflicts.has(key))continue;if(packSizes[key]&&Number(packSizes[key])!==n){delete packSizes[key];packConflicts.add(key)}else packSizes[key]=String(n)}
  const offers=(data.offers||[]).map(o=>({...o,key:canonicalStockKey(o.key)}))
  // If formerly separate positions both had preferred suppliers, require a new choice.
  const preferredCounts=new Map<string,number>();for(const o of offers)if(o.preferred)preferredCounts.set(o.key,(preferredCounts.get(o.key)||0)+1)
- return {...data,entries:[...entries.values()],reservations:[...reserves.values()],movements:(data.movements||[]).map(m=>({...m,key:canonicalStockKey(m.key)})),orders:(data.orders||[]).map(o=>({...o,key:canonicalStockKey(o.key)})),offers:offers.map(o=>o.preferred&&(preferredCounts.get(o.key)||0)>1?{...o,preferred:false}:o),minimums}
+ return {...data,entries:[...entries.values()],reservations:[...reserves.values()],movements:(data.movements||[]).map(m=>({...m,key:canonicalStockKey(m.key)})),orders:(data.orders||[]).map(o=>({...o,key:canonicalStockKey(o.key)})),offers:offers.map(o=>o.preferred&&(preferredCounts.get(o.key)||0)>1?{...o,preferred:false}:o),minimums,packSizes}
 }
 
 export function stockKey(n:CostNeed){return canonicalStockKey(JSON.stringify([n.consumable?'consumable':'catalog',n.itemId,n.field,n.unit,variant(n)]))}
@@ -83,7 +84,8 @@ export function stockRows(catalog:CatalogItem[],rules:Consumable[],data:Warehous
   const unitPrice=sharedField?(sharedPrices.length===1?sharedPrices[0]:null):s.consumable?priceValue(rule?.price):item&&s.field&&item.unit===s.priceUnit?priceValue(item[s.field]):null
   const held=reserved(data,s.key),own=selected==='all'?held:reserved(data,s.key,selected),free=onHand===null?null:round(Math.max(0,onHand-held))
   const incoming=incomingQuantity(data,s.key),physicalShortage=needed===0?0:free===null?null:round(Math.max(0,needed-(ownCovered.get(s.key)||0)-free)),totalPhysicalShortage=totalNeeded===0?0:free===null?null:round(Math.max(0,totalNeeded-(covered.get(s.key)||0)-free))
-  return {...s,incoming,physicalShortage,totalPhysicalShortage,needed,totalNeeded,onHand,reserved:held,ownReserved:own,free,planned:round(planned.get(s.key)||0),issued:round(issued.get(s.key)||0),shortage:physicalShortage===null?null:round(Math.max(0,physicalShortage-incoming)),totalShortage:totalPhysicalShortage===null?null:round(Math.max(0,totalPhysicalShortage-incoming)),unitPrice}
+  const packSize=priceValue(data.packSizes?.[s.key]),minimum=priceValue(data.minimums?.[s.key])??0,projectedFree=free===null?null:round(free-Math.max(0,totalNeeded-(covered.get(s.key)||0))),replenish=projectedFree===null?null:round(Math.max(0,minimum-projectedFree-incoming));
+  return {...s,packSize:packSize&&packSize>0?packSize:null,minimum,projectedFree,replenish,incoming,physicalShortage,totalPhysicalShortage,needed,totalNeeded,onHand,reserved:held,ownReserved:own,free,planned:round(planned.get(s.key)||0),issued:round(issued.get(s.key)||0),shortage:physicalShortage===null?null:round(Math.max(0,physicalShortage-incoming)),totalShortage:totalPhysicalShortage===null?null:round(Math.max(0,totalPhysicalShortage-incoming)),unitPrice}
  }).sort((a,b)=>a.label.localeCompare(b.label,'uk')||a.unit.localeCompare(b.unit))
 }
 export function setStock(data:WarehouseData,entry:StockEntry,quantity:string):WarehouseData{
