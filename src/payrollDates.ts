@@ -1,0 +1,4 @@
+export function payrollDateParts(value:string){const [year,month,day]=value.split('-').map(Number);return {year,month,day}}
+export function daysInPayrollMonth(year:number,month:number){return new Date(Date.UTC(year,month,0)).getUTCDate()}
+export function validPayrollDate(value:string){if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;const {year,month,day}=payrollDateParts(value);return year>=2000&&month>=1&&month<=12&&day>=1&&day<=daysInPayrollMonth(year,month)}
+export function changePayrollDate(value:string,part:'year'|'month'|'day',next:number){const old=payrollDateParts(value);const v={...old,[part]:next};v.day=Math.min(v.day,daysInPayrollMonth(v.year,v.month));const result=[String(v.year).padStart(4,'0'),String(v.month).padStart(2,'0'),String(v.day).padStart(2,'0')].join('-');return validPayrollDate(result)?result:value}
