@@ -29,7 +29,7 @@ const paymentError=(e:unknown)=>{const msg=errText(e);if(/Mark participation fir
 const cachedOwner='nsk-ceiling-verified-owner-v1'
 function localOwner(uid:string){try{return localStorage.getItem(cachedOwner)===uid}catch{return false}}
 function rememberOwner(uid:string){try{localStorage.setItem(cachedOwner,uid)}catch{}}
-function Shell({children}:{children:ReactNode}){return <main className="content narrow" style={{margin:'0 auto',maxWidth:850,padding:20}}><div className="eyebrow">НСК · CEILING DESIGNER PRO 0.7.64</div>{children}</main>}
+function Shell({children}:{children:ReactNode}){return <main className="content narrow" style={{margin:'0 auto',maxWidth:850,padding:20}}><div className="eyebrow">НСК · CEILING DESIGNER PRO 0.7.64.1</div>{children}</main>}
 export function AccountGate({children}:{children:ReactNode}){
   const [session,setSession]=useState<Session|null>(null),[ready,setReady]=useState(false)
   const [access,setAccess]=useState<{uid:string;role:'owner'|'worker'|'observer'|'denied';name:string}|null>(null),[error,setError]=useState(''),[retry,setRetry]=useState(0)
@@ -126,7 +126,7 @@ function WorkerPortal({name,uid,onLogout,previewOwner}:{name:string;uid:string;o
   usePageHistory({tab,selected,day},next=>{setTab(next.tab);setSelected(next.selected);setDay(next.day)},!readOnly,{tab:'active',selected:'',day:''})
   const inbox=useWorkerInbox(uid,previewOwner)
   const [callToggle,setCallToggle]=useState(0),[workerUpdate,setWorkerUpdate]=useState(false)
-  useEffect(()=>{if(readOnly||!navigator.serviceWorker)return;const sw=navigator.serviceWorker;const check=()=>sw.controller?.postMessage({type:'CEILING_VERSION'});const message=(e:MessageEvent)=>{if(e.source===sw.controller&&e.data?.type==='CEILING_VERSION')setWorkerUpdate(e.data.version!=='0.7.64')};sw.addEventListener('controllerchange',check);sw.addEventListener('message',message);window.addEventListener('focus',check);check();return()=>{sw.removeEventListener('controllerchange',check);sw.removeEventListener('message',message);window.removeEventListener('focus',check)}},[readOnly])
+  useEffect(()=>{if(readOnly||!navigator.serviceWorker)return;const sw=navigator.serviceWorker;const check=()=>sw.controller?.postMessage({type:'CEILING_VERSION'});const message=(e:MessageEvent)=>{if(e.source===sw.controller&&e.data?.type==='CEILING_VERSION')setWorkerUpdate(e.data.version!=='0.7.64.1')};sw.addEventListener('controllerchange',check);sw.addEventListener('message',message);window.addEventListener('focus',check);check();return()=>{sw.removeEventListener('controllerchange',check);sw.removeEventListener('message',message);window.removeEventListener('focus',check)}},[readOnly])
   const teamOwner=useChatOwner(readOnly?undefined:uid)
   const chat=useChatUnread(teamOwner,readOnly?undefined:uid)
   useEffect(()=>{if(readOnly)return;const open=(event:MessageEvent)=>{if(event.source!==navigator.serviceWorker?.controller)return;if(event.data?.type==='CEILING_OPEN_NOTIFICATIONS'){setSelected('');setTab('notifications');void inbox.refresh()}else if(event.data?.type==='CEILING_OPEN_CHAT'){setSelected('');setDay('');setTab('chat')}};navigator.serviceWorker?.addEventListener('message',open);return()=>navigator.serviceWorker?.removeEventListener('message',open)},[inbox.refresh,readOnly])
