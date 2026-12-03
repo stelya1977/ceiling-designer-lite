@@ -11,13 +11,20 @@ export function setMinimum(data:WarehouseData,row:StockRow,value:string):Warehou
  return {...data,minimums}
 }
 export function packFor(data:WarehouseData,key:string){const n=priceValue(data.packSizes?.[key]);return n!==null&&n>0?n:1}
-export function setPackMinimum(data:WarehouseData,row:StockRow,packText:string,minText:string):WarehouseData{
- const pack=priceValue(packText),min=priceValue(minText);if(pack===null||pack<=0||pack>1e9||min===null||min<0||min>1e9||pack*min>1e12||row.unit==='шт.'&&(!Number.isSafeInteger(pack)||!Number.isSafeInteger(roundStock(pack*min))))return data;
- return {...data,packSizes:{...data.packSizes,[row.key]:String(pack)},minimums:{...data.minimums,[row.key]:String(roundStock(pack*min))}}
+export type MinimumUnit='pack'|'base'
+export function minimumUnitFor(data:WarehouseData,key:string):MinimumUnit{return data.minimumUnits?.[key]==='base'?'base':'pack'}
+export function minimumInput(data:WarehouseData,key:string){const n=minimumFor(data,key)??0;return minimumUnitFor(data,key)==='base'?n:roundStock(n/packFor(data,key))}
+export function minimumBase(packText:string,minText:string,mode:MinimumUnit,unit:string):number|null{
+ const pack=priceValue(packText),min=priceValue(minText);if(pack===null||pack<=0||pack>1e9||min===null||min<0||min>1e12||unit==='шт.'&&!Number.isSafeInteger(pack))return null;
+ const n=mode==='base'?min:roundStock(pack*min);return n>1e12||unit==='шт.'&&!Number.isSafeInteger(n)?null:n
+}
+export function setPackMinimum(data:WarehouseData,row:StockRow,packText:string,minText:string,mode:MinimumUnit='pack'):WarehouseData{
+ const n=minimumBase(packText,minText,mode,row.unit);if(n===null)return data;
+ return {...data,packSizes:{...data.packSizes,[row.key]:String(priceValue(packText))},minimums:{...data.minimums,[row.key]:String(n)},minimumUnits:{...data.minimumUnits,[row.key]:mode}}
 }
 export function minimumAlert(data:WarehouseData,row:StockRow){
  const minimum=minimumFor(data,row.key);if(row.excluded||minimum===null||minimum<=0)return null
- const projected=row.projectedFree===undefined?row.free:row.projectedFree,pack=packFor(data,row.key),missing=projected===null?null:roundStock(Math.max(0,minimum-projected)),afterIncoming=projected===null?null:roundStock(Math.max(0,minimum-projected-row.incoming));return {minimum,pack,projected,missing,afterIncoming,buyPacks:afterIncoming===null?null:Math.ceil(afterIncoming/pack-1e-9)}
+ const projected=row.projectedFree===undefined?row.free:row.projectedFree,pack=packFor(data,row.key),missing=projected===null?null:roundStock(Math.max(0,minimum-projected)),afterIncoming=projected===null?null:roundStock(Math.max(0,minimum-projected-row.incoming));return {minimum,pack,mode:minimumUnitFor(data,row.key),projected,missing,afterIncoming,buyPacks:afterIncoming===null?null:Math.ceil(afterIncoming/pack-1e-9)}
 }
 const priority=(p:DemandProject)=>p.status==='В роботі'?0:p.status==='Завдаток отримано'?1:2
 export function stockAlerts(catalog:CatalogItem[],rules:Consumable[],data:WarehouseData,projects:DemandProject[]){

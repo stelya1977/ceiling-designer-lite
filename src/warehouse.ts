@@ -9,7 +9,7 @@ import type {Supplier,Offer} from './procurement'
 import {reserved,netIssued,type Reservation,type Movement} from './stockMovement'
 
 export type StockEntry={key:string;label:string;unit:string;quantity:string;itemId?:string;field?:CostNeed['field'];consumable?:boolean;priceUnit?:string;manual?:boolean;excluded?:boolean}
-export type WarehouseData={entries:StockEntry[];suppliers?:Supplier[];offers?:Offer[];reservations?:Reservation[];movements?:Movement[];orders?:SupplyOrder[];minimums?:Record<string,string>;packSizes?:Record<string,string>;overhead?:OverheadData;transport?:TransportSettings}
+export type WarehouseData={entries:StockEntry[];suppliers?:Supplier[];offers?:Offer[];reservations?:Reservation[];movements?:Movement[];orders?:SupplyOrder[];minimums?:Record<string,string>;packSizes?:Record<string,string>;minimumUnits?:Record<string,'pack'|'base'>;overhead?:OverheadData;transport?:TransportSettings}
 export type DemandProject={id:string;label:string;status:string;date?:string;needs:CostNeed[];warnings:string[]}
 export type StockRow=StockEntry&{needed:number;totalNeeded:number;onHand:number|null;shortage:number|null;totalShortage:number|null;unitPrice:number|null;reserved:number;ownReserved:number;free:number|null;planned:number;issued:number;incoming:number;physicalShortage:number|null;totalPhysicalShortage:number|null;packSize?:number|null;minimum?:number;projectedFree?:number|null;replenish?:number|null}
 const round=(n:number)=>Math.round(n*1e6)/1e6
@@ -45,10 +45,11 @@ export function normalizeWarehouse(data:WarehouseData,catalog:CatalogItem[]=[]):
  const minimums:Record<string,string>={}
  for(const [k,v] of Object.entries(data.minimums||{})){const key=canonicalStockKey(k),n=priceValue(v);if(n!==null)minimums[key]=String(mergeRound((priceValue(minimums[key])||0)+n))}
  const packSizes:Record<string,string>={},packConflicts=new Set<string>();for(const [k,v] of Object.entries(data.packSizes||{})){const key=canonicalStockKey(k),n=priceValue(v);if(n===null||n<=0||packConflicts.has(key))continue;if(packSizes[key]&&Number(packSizes[key])!==n){delete packSizes[key];packConflicts.add(key)}else packSizes[key]=String(n)}
+ const minimumUnits:Record<string,'pack'|'base'>={};for(const [k,v] of Object.entries(data.minimumUnits||{})){if(v!=='pack'&&v!=='base')continue;const key=canonicalStockKey(k);minimumUnits[key]=minimumUnits[key]&&minimumUnits[key]!==v?'base':v}
  const offers=(data.offers||[]).map(o=>({...o,key:canonicalStockKey(o.key)}))
  // If formerly separate positions both had preferred suppliers, require a new choice.
  const preferredCounts=new Map<string,number>();for(const o of offers)if(o.preferred)preferredCounts.set(o.key,(preferredCounts.get(o.key)||0)+1)
- return {...data,entries:[...entries.values()],reservations:[...reserves.values()],movements:(data.movements||[]).map(m=>({...m,key:canonicalStockKey(m.key)})),orders:(data.orders||[]).map(o=>({...o,key:canonicalStockKey(o.key)})),offers:offers.map(o=>o.preferred&&(preferredCounts.get(o.key)||0)>1?{...o,preferred:false}:o),minimums,packSizes}
+ return {...data,entries:[...entries.values()],reservations:[...reserves.values()],movements:(data.movements||[]).map(m=>({...m,key:canonicalStockKey(m.key)})),orders:(data.orders||[]).map(o=>({...o,key:canonicalStockKey(o.key)})),offers:offers.map(o=>o.preferred&&(preferredCounts.get(o.key)||0)>1?{...o,preferred:false}:o),minimums,packSizes,minimumUnits}
 }
 
 export function stockKey(n:CostNeed){return canonicalStockKey(JSON.stringify([n.consumable?'consumable':'catalog',n.itemId,n.field,n.unit,variant(n)]))}
