@@ -1,0 +1,9 @@
+import {htmlEscape as esc} from './companyDocuments'
+export type ReportPrinter=(title:string,body:string)=>void
+export const reportMoney=(c:number|null|undefined)=>c==null?'Не визначено':(c/100).toLocaleString('uk-UA',{minimumFractionDigits:2,maximumFractionDigits:2})+' грн'
+export const reportDate=(day:string|null|undefined)=>day?day.split('-').reverse().join('.'):'Дата невідома'
+export const reportNote=(s:string)=>'<p class="note">'+esc(s)+'</p>'
+export function reportTable(title:string,heads:string[],rows:(string|number)[][]){
+ return '<h2>'+esc(title)+'</h2><table><thead><tr>'+heads.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+ (rows.length?rows.map(row=>'<tr>'+row.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join(''):'<tr><td colspan="'+heads.length+'">Немає записів</td></tr>')+'</tbody></table>'
+}
+export function reportHtml(title:string,body:string){return '<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>'+esc(title)+'</title><style>@page{size:A4;margin:15mm}*{box-sizing:border-box}body{font:10pt/1.4 Arial,sans-serif;color:#17232e}h1{font-size:20pt;margin:0 0 8px;color:#17232e}h2{font-size:13pt;margin:18px 0 6px;break-after:avoid}table{width:100%;border-collapse:collapse;table-layout:auto;margin:0 0 10px}thead{display:table-header-group}tr{break-inside:avoid}th,td{text-align:left;border-bottom:1px solid #ccd4dc;padding:6px 7px;vertical-align:top;overflow-wrap:anywhere}th{background:#e9edf1;font-weight:bold}td:last-child,th:last-child{text-align:right}.note{font-size:9pt;color:#475569;margin:8px 0;white-space:pre-line}.company-brand{break-inside:avoid} @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body><h1>'+esc(title)+'</h1><p class="note">Внутрішній документ · тільки для адміністратора</p>'+body+'</body></html>'}
