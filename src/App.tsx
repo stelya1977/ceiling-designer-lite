@@ -42,7 +42,7 @@ import { measurementTolerance, suggestMissingDiagonals, solveOrthogonalPolygon, 
 import { outerCurveLength, buildContour, contourDrawing, containsContourPoint, hasFeatures, type Features, type ContourResult, type Cutout } from './contourFeatures'
 
 import { activeStatuses, localDate, projectDate, payment, archive, restore, matchesDate, calendarDays, shiftMonth, type Workflow } from './projectWorkflow'
-import { categories, categoryOf, effectiveCatalog, newPricing, newSelection, calculate, clientComponentName, clientLength, clientLighting, snapshot, stockPlan, num, type DetailedPriceRow, type CatalogCategory, type CatalogItem, type RoomPricing, type Unit } from './pricing'
+import { applyContourCorners, contourCornerCount, categories, categoryOf, effectiveCatalog, newPricing, newSelection, calculate, clientComponentName, clientLength, clientLighting, snapshot, stockPlan, num, type DetailedPriceRow, type CatalogCategory, type CatalogItem, type RoomPricing, type Unit } from './pricing'
 import {
   Plus, Search, ChevronRight, House, ClipboardList, Layers3, Settings,
   X, ArrowLeft, Trash2, Ruler, RotateCcw, Maximize2, Minimize2, RotateCw, MapPin, Navigation, ImagePlus, Pencil, Sparkles, Download, Archive, CalendarDays, Warehouse as WarehouseIcon
@@ -407,7 +407,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.66.3')
+        setUpdateAvailable(event.data.version !== '0.7.67')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -692,11 +692,16 @@ export default function App() {
   useEffect(()=>{if(sketchFullRoom&&sketchFullRoom!==activeRoomId)setSketchFullRoom(null)},[activeRoomId,sketchFullRoom])
   const editorPoints=activeRoom&&activeRoom.shape==='polygon'?(activeRoom.geometryMode==='measured'?drawingPoints(activeRoom):sketchPoints(activeRoom)):[]
 
+  function roomCornerCount(room:Room){return contourCornerCount(room.shape,room.sides.length,room.contourFeatures?.rounds||[])}
+  function withAutoCorners(room:Room,archived:boolean):Room{
+    if(archived||!room.pricing||room.pricing.cornerMode!=='auto')return room
+    return {...room,pricing:applyContourCorners(room.pricing,roomPerimeter(room),roomCornerCount(room))}
+  }
   function updateRoom(roomId: string, patch: Partial<Room>) {
     if (!active) return
     const updated = {
       ...active,
-      rooms: active.rooms.map(r => r.id === roomId ? { ...r, ...patch, ...(patch.contourFeatures&&(patch.contourFeatures.rounds?.length||patch.contourFeatures.arcs?.length)&&r.curvePrice===undefined&&patch.curvePrice===undefined?{curvePrice:defaultCurvePrice}:{}) } : r)
+      rooms: active.rooms.map(r => r.id === roomId ? withAutoCorners({ ...r, ...patch, ...(patch.contourFeatures&&(patch.contourFeatures.rounds?.length||patch.contourFeatures.arcs?.length)&&r.curvePrice===undefined&&patch.curvePrice===undefined?{curvePrice:defaultCurvePrice}:{}) },!!(active.archivedAt||active.completedAt)) : r)
     }
     syncProject(updated)
   }
@@ -705,7 +710,7 @@ export default function App() {
   function applyLaser(projectId:string,roomId:string,target:string,cm:number) {
     const apply=(p:Project):Project=>{
       if(p.id!==projectId)return p
-      return {...p,rooms:p.rooms.map(r=>{if(r.id!==roomId)return r;const patch=laserPatch(r,target,cm);return patch?{...r,...patch}:r})}
+      return {...p,rooms:p.rooms.map(r=>{if(r.id!==roomId)return r;const patch=laserPatch(r,target,cm);return patch?withAutoCorners({...r,...patch},!!(p.archivedAt||p.completedAt)):r})}
     }
     setActive(prev=>prev?apply(prev):prev)
     setProjects(prev=>prev.map(apply))
@@ -800,7 +805,7 @@ export default function App() {
     const c = {...defaultComponents(), ...(room.components || {})}
     const oldCatalog = effectiveCatalog(defaultCatalog)
     const result = newPricing(oldCatalog)
-    result.insertColor=c.insertColor; result.insertOverride=c.insertLength ?? ''; result.standardCorners=c.standardCorners || '4'
+    result.cornerMode='manual'; result.insertColor=c.insertColor; result.insertOverride=c.insertLength ?? ''; result.standardCorners=c.standardCorners || '4'
     const add = (id:string, quantity:string, patch: Partial<ReturnType<typeof newSelection>> = {}) => {
       const item = oldCatalog.find(x=>x.id===id)
       if(item && num(quantity)>0) result.items.push({...newSelection(item,makeId()),quantity,...patch})
@@ -1072,13 +1077,12 @@ export default function App() {
         addTotal('Полотно MSD Premium',actualRoomArea(room)||0,'м²')
         addTotal('Профіль пластиковий',plasticLength)
         addTotal(`Декоративна вставка (${c.insertColor==='black'?'чорна':'біла'})`,e.insertLength)
-        if(c.flyEnabled&&num(c.flyLength)>0){addTotal('ALUTAT FLY — планка 2 м',Math.ceil(num(c.flyLength)/2),'шт.');addTotal('Кути — ALUTAT FLY',num(c.flyCorners),'шт.');addTotal('Блоки живлення FLY',num(c.flyPower),'шт.');addTotal('Магнітні решітки FLY',num(c.flyGrilles),'шт.')}
-        if(c.udEnabled&&num(c.udLength)>0){addTotal('Тіньовий профіль UD',num(c.udLength));addTotal('Кути UD',num(c.udCorners),'шт.')}
+        if(c.flyEnabled&&num(c.flyLength)>0){addTotal('ALUTAT FLY — планка 2 м',Math.ceil(num(c.flyLength)/2),'шт.');addTotal('Блоки живлення FLY',num(c.flyPower),'шт.');addTotal('Магнітні решітки FLY',num(c.flyGrilles),'шт.')}
+        if(c.udEnabled&&num(c.udLength)>0){addTotal('Тіньовий профіль UD',num(c.udLength))}
         e.skDetails.forEach(item=>{if(!num(item.length))return;const name=`ALUTAT SK 3.0 (${item.color==='white'?'білий':'чорний'})`;stockPlan(num(item.length),'2;2.5;3.2;3.6').bars.forEach(b=>addTotal(`${name} — планка ${b.length} м`,b.count,'шт.'));if(item.ledEnabled??num(item.ledLength)>0)addTotal(`LED ${item.ledColor||'Тепле 3000K'} — ${name}`,num(item.ledLength));addTotal(`Блоки живлення — ${name}`,num(item.power),'шт.');addTotal(`Магнітні решітки — ${name}`,num(item.grilles),'шт.')})
         if(num(c.fn27Length)>0)addTotal('FN-27 — планка 2 м',Math.ceil(num(c.fn27Length)/2)+1,'шт.')
         addTotal('Блоки живлення FN-27',num(c.fn27Power),'шт.');addTotal('Магнітні решітки FN-27',num(c.fn27Grilles),'шт.')
         e.catalogItems.forEach(item=>addTotal(item.name,num(item.quantity),item.unit||'шт.'))
-        addTotal('Додаткові кути стандартного профілю',Math.max(0,num(c.standardCorners)-4),'шт.')
         warnings.push(`${room.name}: старий формат комплектуючих; для розхідників переведи кімнату на новий каталог.`)
         if((c.flyEnabled?num(c.flyLength):0)+(c.udEnabled?num(c.udLength):0)>(roomPerimeter(room)||0)+1e-6)warnings.push(`${room.name}: довжина периметральних профілів перевищує периметр`)
       }
@@ -1438,7 +1442,7 @@ export default function App() {
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.66.3</small>
+          <small>Версія 0.7.67</small>
         </div>
       </aside>
 
@@ -1452,7 +1456,7 @@ export default function App() {
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.66.3</small>
+            <small>v0.7.67</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
             {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
@@ -1510,7 +1514,7 @@ export default function App() {
                 <p className="muted" style={{margin:0}}>Порожнє поле — ціна не задана. 0 — нульова закупівельна вартість. Вкажи фактичну закупівельну ціну за одиницю, а не націнку.</p>
                 <label>Основна позиція, грн/{catalogDraft.unit}<NumericInput value={catalogDraft.purchasePrice} onChange={value=>setCatalogDraft(v=>({...v,purchasePrice:value}))}/></label>
                 {(['Профілі','Карнизи','Освітлення основне'].includes(catalogCategory))&&<>
-                  <label>Кут (матеріал), грн/шт.<NumericInput value={catalogDraft.cornerPurchasePrice} onChange={value=>setCatalogDraft(v=>({...v,cornerPurchasePrice:value}))}/></label>
+                  <p className="muted">Зарізання кутів — монтажна робота, не закупівельний матеріал.</p>
                   <p className="muted">Закупівельна ціна LED-стрічки — у розділі «Розхідні матеріали».</p>
                   <label>Блок живлення, грн/шт.<NumericInput value={catalogDraft.powerPurchasePrice} onChange={value=>setCatalogDraft(v=>({...v,powerPurchasePrice:value}))}/></label>
                   <label>Магнітна решітка, грн/шт.<NumericInput value={catalogDraft.grillePurchasePrice} onChange={value=>setCatalogDraft(v=>({...v,grillePurchasePrice:value}))}/></label>
@@ -1531,7 +1535,7 @@ export default function App() {
             <div className="panel" style={{ marginTop: 16 }}>
               <h2>{catalogCategory}</h2>
               {availableCatalog.filter(item => categoryOf(item) === catalogCategory).map(item => <div key={item.id} className="info-row" style={{ alignItems: 'flex-start', gap: 12 }}>
-                <div style={{ flex: 1 }}><b>{item.name}</b><div className="muted">Продаж: {item.price} ₴/{item.unit} {item.stockLength ? `· Планки: ${item.stockLength} м` : ''}{Number(item.cornerPrice || 0) > 0 ? ` · Кут: ${item.cornerPrice} ₴` : ''}{Number(item.freeCorners || 0) > 0 ? ` · Безкоштовно: ${item.freeCorners}` : ''}</div>{item.billStock&&<div className="muted">Ціна за закуплену довжину</div>}{item.ledPrice&&<div className="muted">LED: {item.ledPrice} ₴/м</div>}{item.powerPrice&&<div className="muted">БЖ: {item.powerPrice} ₴/шт.</div>}{item.grillePrice&&<div className="muted">Решітка: {item.grillePrice} ₴/шт.</div>}<div style={{color:'#ffd87a',marginTop:5}}>Закупівля: {item.purchasePrice==null||item.purchasePrice===''?'не задано':`${item.purchasePrice} ₴/${item.unit}`}</div>{([['Кут',item.cornerPurchasePrice,'шт.'],['БЖ',item.powerPurchasePrice,'шт.'],['Решітка',item.grillePurchasePrice,'шт.']] as const).filter(([,value])=>value!=null&&value!=='').map(([label,value,unit])=><div key={label} className="muted">Закупівля · {label}: {value} ₴/{unit}</div>)}{item.description && <small className="muted">Примітка: {item.description}</small>}</div>
+                <div style={{ flex: 1 }}><b>{item.name}</b><div className="muted">Продаж: {item.price} ₴/{item.unit} {item.stockLength ? `· Планки: ${item.stockLength} м` : ''}{Number(item.cornerPrice || 0) > 0 ? ` · Кут: ${item.cornerPrice} ₴` : ''}{Number(item.freeCorners || 0) > 0 ? ` · Безкоштовно: ${item.freeCorners}` : ''}</div>{item.billStock&&<div className="muted">Ціна за закуплену довжину</div>}{item.ledPrice&&<div className="muted">LED: {item.ledPrice} ₴/м</div>}{item.powerPrice&&<div className="muted">БЖ: {item.powerPrice} ₴/шт.</div>}{item.grillePrice&&<div className="muted">Решітка: {item.grillePrice} ₴/шт.</div>}<div style={{color:'#ffd87a',marginTop:5}}>Закупівля: {item.purchasePrice==null||item.purchasePrice===''?'не задано':`${item.purchasePrice} ₴/${item.unit}`}</div>{([['БЖ',item.powerPurchasePrice,'шт.'],['Решітка',item.grillePurchasePrice,'шт.']] as const).filter(([,value])=>value!=null&&value!=='').map(([label,value,unit])=><div key={label} className="muted">Закупівля · {label}: {value} ₴/{unit}</div>)}{item.description && <small className="muted">Примітка: {item.description}</small>}</div>
                 <button className="button secondary" onClick={() => { setEditingCatalogId(item.id); setCatalogDraft({ ...emptyCatalogDraft, ...item, cornerPrice: item.cornerPrice ?? '0', freeCorners: item.freeCorners ?? '0', billStock:item.billStock??false,ledPrice:item.ledPrice??'',powerPrice:item.powerPrice??'',grillePrice:item.grillePrice??'',purchasePrice:item.purchasePrice??'',cornerPurchasePrice:item.cornerPurchasePrice??'',ledPurchasePrice:item.ledPurchasePrice??'',powerPurchasePrice:item.powerPurchasePrice??'',grillePurchasePrice:item.grillePurchasePrice??'' }) }}>Редагувати</button>
                 <button className="icon-button" aria-label="Видалити" disabled={['fabric-msd','standard-profile','decorative-insert'].includes(item.id)} onClick={() => { if (confirm(`Видалити «${item.name}» з каталогу?`)) setCatalog(items => effectiveCatalog(items).filter(v => v.id !== item.id)) }}><Trash2 size={16}/></button>
               </div>)}
@@ -1819,7 +1823,7 @@ export default function App() {
                 </div>
               </div>
             })() : roomSection === 'components' ? (
-              activeRoom.pricing ? <RoomComponents curve={curveCharge(activeRoom)} pricing={activeRoom.pricing} catalog={availableCatalog} area={roomArea(activeRoom)} perimeter={roomPerimeter(activeRoom)} onChange={pricing=>updateRoom(activeRoom.id,{pricing})}/> :
+              activeRoom.pricing ? <RoomComponents contourCorners={roomCornerCount(activeRoom)} archived={!!(active.archivedAt||active.completedAt)} curve={curveCharge(activeRoom)} pricing={activeRoom.pricing} catalog={availableCatalog} area={roomArea(activeRoom)} perimeter={roomPerimeter(activeRoom)} onChange={pricing=>updateRoom(activeRoom.id,{pricing})}/> :
               <div className="panel form-panel"><h2>Комплектуючі · попередня версія</h2><p>Старий кошторис збережено за попередніми тарифами. Для редагування комплектуючих переведи кімнату на новий каталог. Перевір суму після переходу.</p>
               {estimateRows({...active,rooms:[activeRoom]})[0].rows.map((r,i)=><div className="info-row" key={i}><span>{r.label}</span><b>{money(r.amount)}</b></div>)}
               <div className="room-area"><span>Старий кошторис</span><strong>{money(componentEstimate(activeRoom).total)}</strong></div>

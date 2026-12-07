@@ -1,12 +1,16 @@
 import NumericInput from './NumericInput'
-import { calculate, categoryOf, CUSTOM_FABRIC_ID, newCustomFabric, hasIncludedLed, ledMaterialLength, newSelection, num, snapshot, stockPlan, type CatalogItem, type RoomPricing, type Selection, type Category } from './pricing'
+import { applyContourCorners, cornerAllocation, calculate, categoryOf, CUSTOM_FABRIC_ID, newCustomFabric, hasIncludedLed, ledMaterialLength, newSelection, num, snapshot, stockPlan, type CatalogItem, type RoomPricing, type Selection, type Category } from './pricing'
 
-type Props = { curve?:{length:number;price:number;amount:number}; pricing: RoomPricing; catalog: CatalogItem[]; area: number | null; perimeter: number | null; onChange:(p:RoomPricing)=>void }
+type Props = { curve?:{length:number;price:number;amount:number}; contourCorners:number; archived?:boolean; pricing: RoomPricing; catalog: CatalogItem[]; area: number | null; perimeter: number | null; onChange:(p:RoomPricing)=>void }
 const format=(n:number)=>n.toLocaleString('uk-UA',{maximumFractionDigits:2})
 const money=(n:number)=>`${Math.round(n).toLocaleString('uk-UA')} ₴`
-export default function RoomComponents({pricing:p,catalog,area,perimeter,onChange,curve}:Props){
+export default function RoomComponents({pricing:p,catalog,area,perimeter,onChange,curve,contourCorners,archived}:Props){
+ const allocation=cornerAllocation(p,perimeter,contourCorners)
  const e=calculate(p,area||0,perimeter||0)
- const update=(patch:Partial<RoomPricing>)=>onChange({...p,...patch})
+ const update=(patch:Partial<RoomPricing>)=>onChange(archived?{...p,...patch}:applyContourCorners({...p,...patch},perimeter,contourCorners))
+ const autoSingle=!archived&&p.cornerMode==='auto'&&allocation.single!==null
+ const cornerField=(label:string,value:string,change:(s:string)=>void,automatic:boolean)=>automatic?<p className="muted">{label}: <b>{value||'0'}</b> · автоматично з креслення</p>:input(label,value,change,true)
+ const enableCorners=()=>{if(confirm('Автоматично перерахувати кути за кресленням? Перевір нову суму кошторису.'))update({cornerMode:'auto'})}
  const custom=p.fabric?.id===CUSTOM_FABRIC_ID
  const editFabric=(patch:Partial<CatalogItem>)=>{if(p.fabric?.id===CUSTOM_FABRIC_ID)update({fabric:{...p.fabric,...patch}})}
  const edit=(id:string,patch:Partial<Selection>)=>update({items:p.items.map(x=>x.id===id?{...x,...patch}:x)})
@@ -29,7 +33,7 @@ export default function RoomComponents({pricing:p,catalog,area,perimeter,onChang
       {input(`Кількість, ${v.unit}`,s.quantity,q=>edit(s.id,{quantity:q}),v.unit==='шт.')}
       {plan.bars.length>0&&<p className="muted">Планки: {plan.bars.map(b=>`${b.count} × ${format(b.length)} м`).join('; ')}. Закупівля: {format(plan.length)} м.{v.billStock?' Оплата за закуплену довжину.':' Оплата за фактичну довжину.'}</p>}
       {category==='Карнизи'&&<label>Колір<select value={s.color} onChange={ev=>edit(s.id,{color:ev.target.value as 'white'|'black'})}><option value="white">Білий</option><option value="black">Чорний</option></select></label>}
-      {(category==='Профілі'||num(v.cornerPrice)>0)&&input(`Кути, шт. (${v.cornerPrice||0} ₴/шт.; безкоштовно ${v.freeCorners||0})`,s.corners,q=>edit(s.id,{corners:q}),true)}
+      {(category==='Профілі'||num(v.cornerPrice)>0)&&cornerField(`Кути, шт. (${v.cornerPrice||0} ₴/шт.; безкоштовно ${v.freeCorners||0})`,s.corners,q=>edit(s.id,{corners:q}),autoSingle&&category==='Профілі'&&v.unit==='м')}
       {v.ledPrice!==undefined&&v.ledPrice!==''&&<><label>Підсвітка<select value={s.ledEnabled?'yes':'no'} onChange={ev=>edit(s.id,{ledEnabled:ev.target.value==='yes'})}><option value="no">Без підсвітки</option><option value="yes">З підсвіткою</option></select></label>{s.ledEnabled&&<><label>Колір світла<select value={s.ledColor} onChange={ev=>edit(s.id,{ledColor:ev.target.value})}><option>Тепле 3000K</option><option>Нейтральне 4000K</option><option>Холодне 6000K</option><option>RGB</option></select></label>{input(`Довжина LED, м (${v.ledPrice} ₴/м)`,s.ledLength,q=>edit(s.id,{ledLength:q}))}</>}</>}
       {hasIncludedLed(v)&&<><label>LED у складі профілю (тільки матеріали)<select value={s.includedLedDisabled?'no':'yes'} onChange={ev=>edit(s.id,{includedLedDisabled:ev.target.value==='no'})}><option value="yes">З підсвіткою</option><option value="no">Без підсвітки</option></select></label>{!s.includedLedDisabled&&<><label>Колір світла<select value={s.ledColor} onChange={ev=>edit(s.id,{ledColor:ev.target.value})}><option>Тепле 3000K</option><option>Нейтральне 4000K</option><option>Холодне 6000K</option><option>RGB</option></select></label>{input('Довжина LED, м (порожньо — автоматично)',s.includedLedLength??'',q=>edit(s.id,{includedLedLength:q}))}<p className="muted">До матеріалів: {format(ledMaterialLength(s))} м. Ціна клієнта не змінюється.</p></>}</>}
       {v.powerPrice!==undefined&&v.powerPrice!==''&&input(`Блоки живлення, шт. (${v.powerPrice} ₴)`,s.power,q=>edit(s.id,{power:q}),true)}
@@ -43,7 +47,13 @@ export default function RoomComponents({pricing:p,catalog,area,perimeter,onChang
     <p className="muted">{p.standard.name}: {p.standard.price} ₴/м · вставка: {p.insert.price} ₴/м</p>
     <label>Колір декоративної вставки<select value={p.insertColor} onChange={ev=>update({insertColor:ev.target.value as 'white'|'black'})}><option value="white">Біла</option><option value="black">Чорна</option></select></label>
     {input('Довжина вставки, м (порожнє поле — автоматично)',p.insertOverride,q=>update({insertOverride:q}))}<p>До розрахунку: {format(e.insertLength)} м.{e.insertClamped?' Обмежено залишком стандартного профілю.':''}</p>
-    {input(`Кути стандартного профілю, шт. (${p.standard.freeCorners} безкоштовно; далі ${p.standard.cornerPrice} ₴)`,p.standardCorners,q=>update({standardCorners:q}),true)}
+    <p><b>Кутів на зовнішньому контурі: {contourCorners}</b> (без заокруглених).</p>
+    {!archived&&p.cornerMode!=='auto'&&<button type="button" className="button secondary" onClick={enableCorners}>Автоматично з креслення</button>}
+    {!archived&&allocation.mixed&&<p role="alert" style={{color:'#ffd27a'}}>Комбіновані профілі: розподіли кути вручну. Розподілено {allocation.assigned} з {contourCorners}.{allocation.assigned!==contourCorners?' Перевір кількість.':''}</p>}
+    {!archived&&allocation.mixed&&!allocation.known&&<p className="muted">Внеси всі розміри, щоб визначити периметр.</p>}
+    {archived&&<p className="muted">Збережені кількості архівного кошторису.</p>}
+    {cornerField(`Кути стандартного профілю, шт. (${p.standard.freeCorners} безкоштовно; далі ${p.standard.cornerPrice} ₴)`,p.standardCorners,q=>update({standardCorners:q}),autoSingle)}
+    {!archived&&p.cornerMode==='auto'&&<button type="button" className="button secondary" onClick={()=>update({cornerMode:'manual'})}>Ручне коригування кутів</button>}
   </div>
   {section('Профілі')}{section('Карнизи')}{section('Освітлення основне')}{section('Інше')}
   <div className="panel"><h2>Попередній кошторис кімнати</h2><p className="muted">Ціни зафіксовані в кімнаті. Зміни в каталозі не перераховують її автоматично.</p><button className="button secondary" onClick={refresh}>Оновити тарифи з каталогу</button>{e.rows.map((r,i)=><div className="info-row" key={i}><span>{r.label}</span><b>{money(r.amount)}</b></div>)}{!!curve?.amount&&<div className="info-row"><span>Заокруглення ({format(curve.length)} м)</span><b>{money(curve.amount)}</b></div>}<div className="room-area"><span>Разом попередньо</span><strong>{money(e.total+(curve?.amount||0))}</strong></div></div>

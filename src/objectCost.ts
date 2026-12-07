@@ -17,11 +17,9 @@ export function roomNeeds(roomId:string,room:string,p:RoomPricing,area:number,pe
  const standard=Math.max(0,perimeter-used)
  if(p.fabric)add(p.fabric,p.fabric.name,area,'м²','purchasePrice',true)
  add(p.standard,p.standard.name,stock(p.standard,standard),'м')
- if(standard>0)add(p.standard,`Кути — ${p.standard.name}`,num(p.standardCorners),'шт.','cornerPurchasePrice')
  add(p.insert,`${p.insert.name} (${p.insertColor==='black'?'чорна':'біла'})`,p.insertOverride===''?standard:Math.min(standard,num(p.insertOverride)),'м')
  for(const s of p.items){const v=s.item,q=num(s.quantity);if(!q)continue;const name=v.name+(categoryOf(v)==='Карнизи'?` (${s.color==='black'?'чорний':'білий'})`:'')
   add(v,name,stock(v,q),v.unit)
-  add(v,`Кути — ${name}`,num(s.corners),'шт.','cornerPurchasePrice')
   add(v,`Блоки живлення — ${name}`,num(s.power),'шт.','powerPurchasePrice')
   add(v,`Магнітні решітки — ${name}`,num(s.grilles),'шт.','grillePurchasePrice')
  }
@@ -39,7 +37,7 @@ export function normalizeCostSignature(signature:string):string{
  try {
   const rows=JSON.parse(signature) as unknown[][]
   if(!Array.isArray(rows)||!rows.every(r=>Array.isArray(r)&&r.length===8))return signature
-  return JSON.stringify(rows.map(r=>{const x=[...r];if(x[2]==='cornice-bracket'&&x[4]==='Кутик для карниза / FN-27')x[4]='Кут металічний';if(x[2]==='light-support'&&x[4]==='Підвіс / кутик для світильника')x[4]='Підвіс';return x}).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))))
+  return JSON.stringify(rows.filter(r=>r[3]!=='cornerPurchasePrice').map(r=>{const x=[...r];if(x[2]==='cornice-bracket'&&x[4]==='Кутик для карниза / FN-27')x[4]='Кут металічний';if(x[2]==='light-support'&&x[4]==='Підвіс / кутик для світильника')x[4]='Підвіс';return x}).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))))
  }catch{return signature}
 }
 export function summarizeCosts(lines:CostLine[],revenue:number,wages:unknown,extra:unknown,valid:boolean){
@@ -58,7 +56,7 @@ export function isFabricNeed(n:CostNeed,catalog:CatalogItem[]):boolean {
 // original fabric lines in the calculation only; keep stored snapshots intact.
 export function invoiceMaterialLines(needs:CostNeed[],lines:CostLine[],catalog:CatalogItem[],value:ObjectCosts):CostLine[]{
  const hasFabric=needs.some(n=>isFabricNeed(n,catalog))||lines.some(n=>isFabricNeed(n,catalog))||priceValue(value.fabricCost)!==null
- const other=lines.filter(n=>!isFabricNeed(n,catalog))
+ const other=lines.filter(n=>!isFabricNeed(n,catalog)&&n.field!=='cornerPurchasePrice')
  if(!hasFabric)return other
  const raw=priceValue(value.fabricCost),amount=raw===null?null:Math.round(raw*100)/100
  return [...other,{roomId:'',room:'Весь об’єкт',itemId:FABRIC_INVOICE_ID,label:'Виготовлення полотен (рахунок виробника)',quantity:1,unit:'об’єкт',priceUnit:'об’єкт',field:'purchasePrice',fabric:true,unitPrice:amount,amount}]

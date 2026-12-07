@@ -19,7 +19,8 @@ const serviceIds=new Set(['79c71d16-d50f-4f99-a7f9-cb4272d5b437','4c25bf71-4142-
 const lathId='48663def-3616-4ebf-8c62-2acc70833831'
 const sharedPower='shared:power',sharedGrille='shared:grille'
 function parseKey(key:string):unknown[]{try{const a=JSON.parse(key);return Array.isArray(a)?a:[]}catch{return []}}
-export function nonStockKey(key:string,catalog:CatalogItem[]=[]){const p=parseKey(key);return p[0]==='catalog'&&(serviceIds.has(String(p[1]))||(p[2]==='purchasePrice'&&(p[1]==='fabric-msd'||p[1]===CUSTOM_FABRIC_ID||catalog.some(v=>v.id===p[1]&&v.category==='Полотна'))))}
+export function profileCornerKey(key:string){const p=parseKey(key);return p[0]==='catalog'&&p[2]==='cornerPurchasePrice'}
+export function nonStockKey(key:string,catalog:CatalogItem[]=[]){const p=parseKey(key);return profileCornerKey(key)||p[0]==='catalog'&&(serviceIds.has(String(p[1]))||(p[2]==='purchasePrice'&&(p[1]==='fabric-msd'||p[1]===CUSTOM_FABRIC_ID||catalog.some(v=>v.id===p[1]&&v.category==='Полотна'))))}
 export function canonicalStockKey(key:string){
  const p=parseKey(key)
  if(p[0]!=='catalog')return key
@@ -63,7 +64,7 @@ function catalogNeeds(catalog:CatalogItem[],rules:Consumable[]):CostNeed[]{
  const add=(v:CatalogItem,label:string,unit:string,field:CostNeed['field']='purchasePrice')=>result.push({roomId:'',room:'',itemId:v.id,label,quantity:0,unit,priceUnit:v.unit,field})
  for(const v of catalog){
   const colors=v.category==='Карнизи'?[' (білий)',' (чорний)']:v.id==='decorative-insert'?[' (біла)',' (чорна)']:['']
-  for(const c of colors){const name=v.name+c;add(v,name,v.unit);if(v.cornerPurchasePrice?.trim()||Number(v.cornerPrice)>0)add(v,'Кути — '+name,'шт.','cornerPurchasePrice');if(v.powerPurchasePrice?.trim()||Number(v.powerPrice)>0)add(v,'Блоки живлення — '+name,'шт.','powerPurchasePrice');if(v.grillePurchasePrice?.trim()||Number(v.grillePrice)>0)add(v,'Магнітні решітки — '+name,'шт.','grillePurchasePrice')}
+  for(const c of colors){const name=v.name+c;add(v,name,v.unit);if(v.powerPurchasePrice?.trim()||Number(v.powerPrice)>0)add(v,'Блоки живлення — '+name,'шт.','powerPurchasePrice');if(v.grillePurchasePrice?.trim()||Number(v.grillePrice)>0)add(v,'Магнітні решітки — '+name,'шт.','grillePurchasePrice')}
  }
  for(const r of rules)if(r.active)result.push({roomId:'',room:'',itemId:r.id,label:r.name,quantity:0,unit:r.unit,priceUnit:r.unit,field:'purchasePrice',consumable:true})
  return result
@@ -71,11 +72,11 @@ function catalogNeeds(catalog:CatalogItem[],rules:Consumable[]):CostNeed[]{
 export function stockRows(catalog:CatalogItem[],rules:Consumable[],data:WarehouseData,projects:DemandProject[],selected:string):StockRow[]{
  data=normalizeWarehouse(data,catalog)
  const rows=new Map<string,StockEntry>();const total=new Map<string,number>(),need=new Map<string,number>(),planned=new Map<string,number>(),issued=new Map<string,number>(),covered=new Map<string,number>(),ownCovered=new Map<string,number>(),perProject=new Map<string,Map<string,number>>()
- for(const s of data.entries)rows.set(s.key,s)
+ for(const s of data.entries)if(!profileCornerKey(s.key)&&s.field!=='cornerPurchasePrice')rows.set(s.key,s)
  function register(n:CostNeed){const key=stockKey(n),old=rows.get(key),shared=key===sharedPower||key===sharedGrille;rows.set(key,{key,label:commonLabel(key,n.label),unit:n.unit,quantity:old?.quantity??'',excluded:nonStockKey(key,catalog)||isFabricNeed(n,catalog)||old?.excluded,itemId:shared?undefined:n.itemId,field:shared?undefined:n.field,priceUnit:shared?'шт.':n.priceUnit,consumable:n.consumable});return key}
  for(const n of catalogNeeds(catalog,rules))register(n)
- for(const p of projects){const pNeeds=new Map<string,number>();for(const n of p.needs){if(!Number.isFinite(n.quantity)||n.quantity<=0)continue;const key=register(n);pNeeds.set(key,(pNeeds.get(key)||0)+n.quantity)}perProject.set(p.id,pNeeds)}
- for(const o of supplyOrders(data))if(!rows.has(o.key)&&incomingQuantity(data,o.key)>0)rows.set(o.key,{key:o.key,label:o.label,unit:o.unit,quantity:"",excluded:nonStockKey(o.key,catalog)})
+ for(const p of projects){const pNeeds=new Map<string,number>();for(const n of p.needs){if(!Number.isFinite(n.quantity)||n.quantity<=0||n.field==='cornerPurchasePrice')continue;const key=register(n);pNeeds.set(key,(pNeeds.get(key)||0)+n.quantity)}perProject.set(p.id,pNeeds)}
+ for(const o of supplyOrders(data))if(!profileCornerKey(o.key)&&!rows.has(o.key)&&incomingQuantity(data,o.key)>0)rows.set(o.key,{key:o.key,label:o.label,unit:o.unit,quantity:"",excluded:nonStockKey(o.key,catalog)})
  for(const p of projects)for(const [key,q] of perProject.get(p.id)||[]){const out=netIssued(data,key,p.id),remaining=round(Math.max(0,q-out)),cover=Math.min(remaining,reserved(data,key,p.id));total.set(key,(total.get(key)||0)+remaining);covered.set(key,(covered.get(key)||0)+cover);if(selected==='all'||selected===p.id){need.set(key,(need.get(key)||0)+remaining);planned.set(key,(planned.get(key)||0)+q);issued.set(key,(issued.get(key)||0)+out);ownCovered.set(key,(ownCovered.get(key)||0)+cover)}}
  return [...rows.values()].map(s=>{
   const needed=round(need.get(s.key)||0),totalNeeded=round(total.get(s.key)||0),onHand=priceValue(s.quantity)
