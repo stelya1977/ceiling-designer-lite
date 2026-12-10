@@ -28,7 +28,7 @@ function festiveChime():Blob{
  return new Blob([bytes],{type:'audio/wav'})
 }
 const flakes=Array.from({length:22},(_,i)=>({left:(i*37.1+3)%100,delay:-(i*1.73)%16,duration:10+(i*7%11),size:11+i*13%13,opacity:.18+(i%5)*.08}))
-export default function HolidayEffects(){
+export default function HolidayEffects({owner=false}:{owner?:boolean}){
  const [date,setDate]=useState(()=>holidayForDate(new Date()))
  const [disabled,setDisabled]=useState(readDisabled)
  const [musicOff,setMusicOff]=useState(readMusicDisabled)
@@ -41,7 +41,7 @@ export default function HolidayEffects(){
  const [audioMessage,setAudioMessage]=useState('')
  const audioRef=useRef<HTMLAudioElement|null>(null)
  const fileRef=useRef<HTMLInputElement|null>(null)
- useEffect(()=>{let active=true;audioFile().then(f=>{if(active)setFile(f)}).catch(()=>{}).finally(()=>{if(active)setReady(true)});return()=>{active=false}},[])
+ useEffect(()=>{if(!owner){setFile(null);setReady(true);return}let active=true;audioFile().then(f=>{if(active)setFile(f)}).catch(()=>{}).finally(()=>{if(active)setReady(true)});return()=>{active=false}},[owner])
  const allowMusic=date.music&&!disabled&&!musicOff&&musicDismissed!==date.key&&ready
  useEffect(()=>{
   if(!allowMusic){setPlaying(false);return}
@@ -83,15 +83,15 @@ export default function HolidayEffects(){
   @media print{.nsk-holiday-snow,.nsk-holiday-greeting,.nsk-holiday-actions{display:none!important}}
   `}</style>
   {!disabled&&<div className="nsk-holiday-snow" aria-hidden="true">{flakes.map((f,i)=><span key={i} className="nsk-holiday-flake" style={{left:f.left+'%',fontSize:f.size,opacity:f.opacity,animationDuration:f.duration+'s',animationDelay:f.delay+'s'}}>❄</span>)}</div>}
-  <div className="nsk-holiday-actions"><button className="nsk-holiday-toggle" onClick={()=>setSettings(v=>!v)} aria-label="Святкова музика">♫ Музика</button><button className="nsk-holiday-toggle" onClick={toggle} aria-label={disabled?'Увімкнути святкові ефекти':'Вимкнути святкові ефекти'}>{disabled?'❄ Увімкнути':'❄ Вимкнути'}</button></div>
-  {(showGreeting||settings)&&<aside className="nsk-holiday-greeting" aria-label="Святкове привітання">
+  <div className="nsk-holiday-actions">{owner&&<button className="nsk-holiday-toggle" onClick={()=>setSettings(v=>!v)} aria-label="Святкова музика">♫ Музика</button>}<button className="nsk-holiday-toggle" onClick={toggle} aria-label={disabled?'Увімкнути святкові ефекти':'Вимкнути святкові ефекти'}>{disabled?'❄ Увімкнути':'❄ Вимкнути'}</button></div>
+  {(showGreeting||(owner&&settings))&&<aside className="nsk-holiday-greeting" aria-label="Святкове привітання">
    <button className="nsk-holiday-close" aria-label="Закрити привітання і музику" onClick={()=>{setDismissed(date.key);setSettings(false)}}>×</button>
    <div aria-hidden="true" style={{fontSize:25,letterSpacing:8}}>{date.music?'✨🎄✨':'❄ ⭐ ❄'}</div>
    <h2>{showGreeting?date.greeting:'Святкова музика'}</h2>
    {date.music&&<div style={{fontSize:30,fontWeight:800,color:'#ffdb77'}}>{date.year}</div>}
    <p>Миру, здоров’я та добробуту!<br/>CEILING DESIGNER PRO · НСК</p>
    {showMusic&&<div className="nsk-holiday-controls"><button onClick={playMusic}>{playing?'⏸ Пауза':'▶ Музика'}</button><button onClick={toggleMusic}>Вимкнути звук</button></div>}
-   {settings&&<><p>{file?file.name:'Стандартна святкова мелодія'}</p><input ref={fileRef} type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg" style={{display:'none'}} onChange={e=>{const f=e.currentTarget.files?.[0];if(f)void chooseAudio(f);e.currentTarget.value=''}}/><div className="nsk-holiday-controls"><button onClick={()=>fileRef.current?.click()}>Обрати аудіофайл</button>{file&&<button onClick={()=>void chooseAudio(null)}>Стандартна мелодія</button>}<button onClick={toggleMusic}>{musicOff?'Увімкнути звук':'Вимкнути звук'}</button></div><p>Аудіофайл залишається на цьому пристрої. Музика запускається 1 січня.</p></>}
+   {owner&&settings&&<><p>{file?file.name:'Стандартна святкова мелодія'}</p><input ref={fileRef} type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg" style={{display:'none'}} onChange={e=>{const f=e.currentTarget.files?.[0];if(f)void chooseAudio(f);e.currentTarget.value=''}}/><div className="nsk-holiday-controls"><button onClick={()=>fileRef.current?.click()}>Обрати аудіофайл</button>{file&&<button onClick={()=>void chooseAudio(null)}>Стандартна мелодія</button>}<button onClick={toggleMusic}>{musicOff?'Увімкнути звук':'Вимкнути звук'}</button></div><p>Аудіофайл залишається на цьому пристрої. Музика запускається 1 січня.</p></>}
    {audioMessage&&(showMusic||settings)&&<p role="status">{audioMessage}</p>}
   </aside>}
  </>
