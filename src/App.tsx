@@ -382,9 +382,16 @@ export default function App() {
   const [address, setAddress] = useState('')
   const [city, setCity] = useState('')
   const [locationOpen, setLocationOpen] = useState(false)
+  const [locationClient, setLocationClient] = useState('')
+  const [locationCity, setLocationCity] = useState('')
+  const [locationPhone, setLocationPhone] = useState('')
   const [locationAddress, setLocationAddress] = useState('')
-  const [locationLat, setLocationLat] = useState<number | null>(null)
-  const [locationLng, setLocationLng] = useState<number | null>(null)
+  const [locationLatText, setLocationLatText] = useState('')
+  const [locationLngText, setLocationLngText] = useState('')
+  const locationLat = locationLatText.trim() ? Number(locationLatText.trim().replace(',','.')) : null
+  const locationLng = locationLngText.trim() ? Number(locationLngText.trim().replace(',','.')) : null
+  const locationCoordsValid = locationLat !== null && locationLng !== null && Number.isFinite(locationLat) && Number.isFinite(locationLng) && Math.abs(locationLat)<=90 && Math.abs(locationLng)<=180
+  const locationCoordsEmpty = !locationLatText.trim() && !locationLngText.trim()
   const [locationLoading, setLocationLoading] = useState(false)
   const [roomName, setRoomName] = useState('')
   const [rooms, setRooms] = useState<Room[]>([])
@@ -610,15 +617,19 @@ export default function App() {
 
   function openLocation() {
     if (!active) return
+    setLocationClient(active.client || '')
+    setLocationCity(active.city ?? projectCity(active))
+    setLocationPhone(active.phone || '')
     setLocationAddress(active.address || '')
-    setLocationLat(active.locationLat ?? null)
-    setLocationLng(active.locationLng ?? null)
+    setLocationLatText(active.locationLat == null ? '' : String(active.locationLat))
+    setLocationLngText(active.locationLng == null ? '' : String(active.locationLng))
     setLocationOpen(true)
   }
 
   function saveLocation() {
     if (!active) return
-    syncProject({ ...active, address: locationAddress.trim(), locationLat, locationLng })
+    if (!locationClient.trim() || (!locationCoordsEmpty && !locationCoordsValid) || locationLoading) return
+    syncProject({ ...active, client:locationClient.trim(), city:locationCity.trim(), phone:locationPhone.trim(), address: locationAddress.trim(), locationLat:locationCoordsValid?locationLat:null, locationLng:locationCoordsValid?locationLng:null })
     setLocationOpen(false)
   }
 
@@ -630,8 +641,8 @@ export default function App() {
     setLocationLoading(true)
     navigator.geolocation.getCurrentPosition(
       position => {
-        setLocationLat(position.coords.latitude)
-        setLocationLng(position.coords.longitude)
+        setLocationLatText(String(position.coords.latitude))
+        setLocationLngText(String(position.coords.longitude))
         setLocationLoading(false)
       },
       error => {
@@ -643,7 +654,7 @@ export default function App() {
   }
 
   function locationMapUrl() {
-    if (locationLat !== null && locationLng !== null) return `https://www.google.com/maps/search/?api=1&query=${locationLat},${locationLng}`
+    if (locationCoordsValid) return `https://www.google.com/maps/search/?api=1&query=${locationLat},${locationLng}`
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(locationAddress.trim())}`
   }
 
@@ -2051,12 +2062,14 @@ export default function App() {
             {financeProjectId===active.id&&(()=>{const info=projectPayment(active),costs=projectCostNeeds(active);return <ObjectFinance key={active.id} transportBase={warehouseData.transport} lat={active.locationLat} lng={active.locationLng} actual={actualMaterialCost(warehouseFromCatalog(catalog),active.id)} {...costs} rules={consumableRules} catalog={availableCatalog} revenue={info.total} received={info.deposit+info.final} balance={info.balance} value={active.objectCosts||{}} onChange={objectCosts=>syncProject({...active,objectCosts})}/>})()}
             <div className="detail-grid">
               <div className="panel">
-                <h2>Інформація про об’єкт</h2>
-                <label style={labelStyle}>Місто / населений пункт (назва об’єкта)<input style={inputStyle} value={active.city ?? projectCity(active)} onChange={e=>syncProject({...active,city:e.target.value})} placeholder="Наприклад, Коломия"/></label>
+                <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><h2>Інформація про об’єкт</h2><button className="button secondary" onClick={openLocation}>Редагувати</button></div>
+                <div className="info-row"><span>Місто / назва об’єкта</span><b>{projectCity(active)||'Не вказано'}</b></div>
+                <div className="info-row"><span>Замовник</span><b>{active.client||'Не вказано'}</b></div>
                 <label style={labelStyle}>Дата заміру<input type="date" style={inputStyle} value={projectDate(active)} onChange={e=>{if(e.target.value)syncProject({...active,measurementDate:e.target.value})}}/></label>
                 {!active.completedAt && <label style={labelStyle}>Статус об’єкта<select style={inputStyle} value={active.status} onChange={e=>syncProject({...active,status:e.target.value})}>{[...new Set([active.status,...activeStatuses])].map(status=><option key={status}>{status}</option>)}</select></label>}
                 <div className="info-row"><span>Телефон</span><b>{active.phone || 'Не вказано'}</b></div>
                 <div className="info-row"><span>Адреса</span><b>{active.address || 'Не вказано'}</b></div>
+                <div className="info-row"><span>Локація GPS</span>{active.locationLat!=null&&active.locationLng!=null?<a href={`https://www.google.com/maps/search/?api=1&query=${active.locationLat},${active.locationLng}`} target="_blank" rel="noopener noreferrer">На карті</a>:<button className="button secondary" onClick={openLocation}>Додати локацію</button>}</div>
                 <div className="info-row"><span>Кількість кімнат</span><b>{active.rooms.length}</b></div>
               </div>
               <div className="panel">
@@ -2124,23 +2137,28 @@ export default function App() {
           <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18 }}>
             <div className="panel" style={{ width: 'min(560px, 100%)', maxHeight: '90vh', overflowY: 'auto', border: '1px solid #e5a900', boxShadow: '0 20px 70px rgba(0,0,0,.45)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-                <div><div className="eyebrow">ОБ’ЄКТ · {active.id}</div><h2 style={{ margin: '5px 0 0' }}>Локація об’єкта</h2></div>
+                <div><div className="eyebrow">ОБ’ЄКТ · {active.id}</div><h2 style={{ margin: '5px 0 0' }}>Редагувати об’єкт</h2></div>
                 <button className="icon-button" onClick={() => setLocationOpen(false)} aria-label="Закрити"><X size={18}/></button>
               </div>
               <p className="muted" style={{ marginTop: 8 }}>{projectObjectName(active)} · {active.client}</p>
-              <label style={{ display: 'block', marginTop: 18 }}>Адреса об’єкта
+              <label style={{ display:'block', marginTop:12 }}>Місто / населений пункт (назва об’єкта)<input style={{width:'100%',marginTop:7}} value={locationCity} onChange={e=>setLocationCity(e.target.value)} placeholder="Наприклад, Ланчин"/></label>
+              <label style={{ display:'block', marginTop:12 }}>Ім’я замовника<input style={{width:'100%',marginTop:7}} value={locationClient} onChange={e=>setLocationClient(e.target.value)} required/></label>
+              <label style={{ display:'block', marginTop:12 }}>Телефон<input type="tel" style={{width:'100%',marginTop:7}} value={locationPhone} onChange={e=>setLocationPhone(e.target.value)} placeholder="0XX-XXX-XX-XX"/></label>
+              <label style={{ display: 'block', marginTop: 12 }}>Адреса об’єкта
                 <input style={{ width: '100%', marginTop: 7 }} value={locationAddress} onChange={e => setLocationAddress(e.target.value)} placeholder="Місто, вулиця, номер будинку" />
               </label>
               <button className="button secondary full" style={{ marginTop: 12 }} onClick={captureLocation} disabled={locationLoading}>
                 <Navigation size={16}/>{locationLoading ? 'Визначаємо місцезнаходження…' : 'Визначити моє місцезнаходження'}
               </button>
-              {locationLat !== null && locationLng !== null && <p className="muted" style={{ fontSize: 12, marginTop: 9 }}>Координати збережені: {locationLat.toFixed(6)}, {locationLng.toFixed(6)}</p>}
+              <div style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:12}}><label style={{flex:'1 1 140px'}}>Широта<input style={{width:'100%',marginTop:7}} inputMode="decimal" value={locationLatText} onChange={e=>setLocationLatText(e.target.value)} placeholder="48.000000"/></label><label style={{flex:'1 1 140px'}}>Довгота<input style={{width:'100%',marginTop:7}} inputMode="decimal" value={locationLngText} onChange={e=>setLocationLngText(e.target.value)} placeholder="25.000000"/></label></div>
+              {!locationCoordsEmpty&&!locationCoordsValid&&<p role="alert" style={{color:'#ffc247'}}>Введи обидві коректні координати (широта ±90°, довгота ±180°) або очисти поля.</p>}
+              {!locationCoordsEmpty&&<button className="button secondary" style={{marginTop:8}} disabled={locationLoading} onClick={()=>{setLocationLatText('');setLocationLngText('')}}>Очистити координати</button>}
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 18 }}>
-                <button className="button primary" onClick={saveLocation}>Зберегти локацію</button>
-                <button className="button secondary" disabled={!locationAddress.trim() && (locationLat === null || locationLng === null)} onClick={() => window.open(locationMapUrl(), '_blank', 'noopener,noreferrer')}><MapPin size={15}/> Відкрити в Google Maps</button>
-                <button className="button secondary" onClick={() => setLocationOpen(false)}>Закрити</button>
+                <button className="button primary" disabled={locationLoading||!locationClient.trim()||(!locationCoordsEmpty&&!locationCoordsValid)} onClick={saveLocation}>Зберегти зміни</button>
+                <button className="button secondary" disabled={!locationAddress.trim() && !locationCoordsValid} onClick={() => window.open(locationMapUrl(), '_blank', 'noopener,noreferrer')}><MapPin size={15}/> Відкрити в Google Maps</button>
+                <button className="button secondary" onClick={() => setLocationOpen(false)}>Скасувати</button>
               </div>
-              <p className="muted" style={{ fontSize: 12, marginTop: 14 }}>Адреса та координати зберігаються в картці об’єкта на цьому пристрої.</p>
+              <p className="muted" style={{ fontSize: 12, marginTop: 14 }}>Зміни зберігаються в картці об’єкта та синхронізуються після входу. Кімнати й розрахунки залишаються без змін.</p>
             </div>
           </div>
         )}
