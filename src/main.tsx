@@ -1,12 +1,11 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
-import HolidayEffects from './HolidayEffects'
 import { AccountGate } from './Staff'
 import './index.css'
 
 createRoot(document.getElementById('root')!).render(
-  <React.StrictMode><AccountGate><App /></AccountGate><HolidayEffects /></React.StrictMode>
+  <React.StrictMode><AccountGate><App /></AccountGate></React.StrictMode>
 )
 
 // The first online visit downloads all files needed to launch the app offline.
