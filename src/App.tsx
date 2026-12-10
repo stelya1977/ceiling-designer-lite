@@ -38,6 +38,7 @@ import LaserMeasurements from './LaserMeasurements'
 import {laserPatch} from './huepar'
 import {printVertexSvg} from './printVertexLabels'
 import { metresToCm, cmToMetres, formatCm } from './measurementUnits'
+import { projectedBounds, effectiveBounds, usesManualBounds } from './roomBounds'
 import { measurementTolerance, suggestMissingDiagonals, solveOrthogonalPolygon, solveMeasuredPolygon, solveReferencePolygon, previewReference, fitDrawing, rectangleDrawing, type GeometryResult, type ReferenceResult } from './measuredGeometry'
 import { outerCurveLength, buildContour, contourDrawing, containsContourPoint, hasFeatures, type Features, type ContourResult, type Cutout } from './contourFeatures'
 
@@ -101,6 +102,7 @@ type Room = {
   diagonals?: Record<string, string>
   overallWidth?: string
   overallHeight?: string
+  overallBoundsMode?: 'auto' | 'manual'
   estimateAreaMode?: 'real' | 'bounds'
   actualAreaOverride?: string
   pricing?: RoomPricing
@@ -755,10 +757,22 @@ export default function App() {
     return polygonArea(room)
   }
 
+  function automaticRoomBounds(room:Room){
+    if(roomHasFeatures(room)){
+      const feature=featureResult(room)
+      return feature?.ok?projectedBounds(feature.base,feature.outline):null
+    }
+    if(room.shape!=='polygon'||room.sides.some(s=>!(Number(s.length)>0)))return null
+    const geometry=measuredGeometry(room)
+    return geometry.ok?projectedBounds(geometry.points):null
+  }
+  function roomBounds(room:Room){
+    const manual=usesManualBounds(room.overallBoundsMode,room.overallWidth,room.overallHeight)
+    return effectiveBounds(room.overallBoundsMode,room.overallWidth,room.overallHeight,manual?null:automaticRoomBounds(room))
+  }
   function boundsRoomArea(room: Room): number | null {
-    const width = positiveAreaNumber(room.overallWidth), height = positiveAreaNumber(room.overallHeight)
-    if (width === null || height === null) return null
-    return positiveAreaNumber(width * height)
+    const bounds=roomBounds(room)
+    return bounds?positiveAreaNumber(bounds.width*bounds.height):null
   }
 
   function roomArea(room: Room): number | null {
@@ -1053,7 +1067,8 @@ export default function App() {
       const note=geometryNote(room)
       const cutterNote=cutterNoteHtml(room.cutterNote)
       const diagonals = Object.entries(room.diagonals || {}).filter(([key, value]) => validDiagonal(key,room.shape==='rectangle'?4:room.sides.length) && Number(value) > 0).map(([key, value]) => `${key} = ${fmt(value)}`).join(' · ')
-      const overall = [num(room.overallWidth)>0?`Габаритна ширина = ${fmt(room.overallWidth)}`:'',num(room.overallHeight)>0?`Габаритна висота = ${fmt(room.overallHeight)}`:''].filter(Boolean).join(' · ')
+      const effective=roomBounds(room)
+      const overall = [effective?`Габаритна ширина = ${fmt(effective.width)}`:'',effective?`Габаритна висота = ${fmt(effective.height)}`:''].filter(Boolean).join(' · ')
       const c = room.components
       const special = room.pricing ? room.pricing.items.some(v=>['alutat-fly','shadow-ud'].includes(v.item.id)&&num(v.quantity)>0) : !!(c && (((c.flyEnabled??c.profile==='fly')&&num(c.flyLength||c.profileLength)>0)||((c.udEnabled??c.profile==='ud')&&num(c.udLength||c.profileLength)>0)))
       return `<section class="sheet${cutterNote?' has-cutter-note':''}"><div class="sheet-head"><div><p class="sheet-object">Об’єкт: ${esc(projectObjectName(project))}</p><h2>Полотно: ${esc(room.canvasNumber || `№${index + 1}`)}</h2><p>${esc(room.name || `Приміщення ${index + 1}`)}</p></div><div class="sheet-number">№ ${index + 1}<div style="font-size:9px">CEILING DESIGNER PRO</div></div></div>${drawing}<div class="measurements">${note?`<p style="color:#9b5600;font-weight:bold">${esc(note)}</p>`:''}<h3>Розміри сторін</h3><div class="side-grid">${(room.shape === 'rectangle' ? [`AB = ${fmt(room.width)}`, `BC = ${fmt(room.length)}`, `CD = ${fmt(room.width)}`, `DA = ${fmt(room.length)}`] : orderedSides.map((side, i) => `${String.fromCharCode(65+i)}${String.fromCharCode(65+((i+1)%orderedSides.length))} = ${fmt(side.length)}`)).map(item => `<div>${esc(item)}</div>`).join('')}</div>${diagonals ? `<p class="diagonals">Діагоналі: ${esc(diagonals)}</p>` : ''}${referenceMeasurements(room).length?`<p class="diagonals"><b>Від точки 0:</b> ${esc(referenceMeasurements(room).map(v=>`${v.label} = ${fmt(v.length)}`).join(' · '))}</p>`:''}${overall?`<p class="diagonals">${esc(overall)}</p>`:''}${featureTexts(room).map(t=>`<p class="diagonals">${esc(t)}</p>`).join('')}${special?'<p class="special-cut">ЧОРНИЙ ГАРПУН, СПЕЦРОЗКРІЙ</p>':''}${cutterNote}${index===project.rooms.length-1?ceilingCountHtml(project.rooms.length):''}</div></section>`
@@ -1102,7 +1117,7 @@ export default function App() {
       const feature=featureDrawing(room,360,224)
       const note=geometryNote(room)
       if(note)warnings.push(`${room.name}: ${note}`)
-      jobRooms.push({ name: room.name, canvas: room.canvasNumber || `Полотно №${index + 1}`, points: pts.map(p=>({x:Number(p.x),y:Number(p.y)})).filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)), sides: room.shape==='rectangle' ? [{label:'AB',length:num(room.width)},{label:'BC',length:num(room.length)},{label:'CD',length:num(room.width)},{label:'DA',length:num(room.length)}] : room.sides.map(v=>({label:v.label,length:num(v.length)})), diagonals: Object.entries(room.diagonals||{}).filter(([label,value])=>validDiagonal(label,room.shape==='rectangle'?4:room.sides.length)&&num(value)>0).map(([label,value])=>({label,length:num(value)})), overallWidth:num(room.overallWidth), overallHeight:num(room.overallHeight), referencePoint:referenceDrawing(room,pts)||undefined, referenceMeasurements:referenceMeasurements(room), contourPath:feature?.path, cutoutCenters:feature?.centers, featureNotes:featureTexts(room), materials: consolidateMaterials(allMaterials.slice(roomStart)) })
+      jobRooms.push({ name: room.name, canvas: room.canvasNumber || `Полотно №${index + 1}`, points: pts.map(p=>({x:Number(p.x),y:Number(p.y)})).filter(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)), sides: room.shape==='rectangle' ? [{label:'AB',length:num(room.width)},{label:'BC',length:num(room.length)},{label:'CD',length:num(room.width)},{label:'DA',length:num(room.length)}] : room.sides.map(v=>({label:v.label,length:num(v.length)})), diagonals: Object.entries(room.diagonals||{}).filter(([label,value])=>validDiagonal(label,room.shape==='rectangle'?4:room.sides.length)&&num(value)>0).map(([label,value])=>({label,length:num(value)})), overallWidth:roomBounds(room)?.width, overallHeight:roomBounds(room)?.height, referencePoint:referenceDrawing(room,pts)||undefined, referenceMeasurements:referenceMeasurements(room), contourPath:feature?.path, cutoutCenters:feature?.centers, featureNotes:featureTexts(room), materials: consolidateMaterials(allMaterials.slice(roomStart)) })
       const polygon = pts.map(p => `${p.x},${p.y}`).join(' ')
       const drawing = `<svg class="mini" viewBox="0 0 360 224" role="img" aria-label="Креслення ${esc(room.name)}">${feature?`<path d="${feature.path}" fill="#f7f9fb" fill-rule="evenodd" stroke="#263746" stroke-width="3"/>`:`<polygon points="${polygon}" fill="#f7f9fb" stroke="#263746" stroke-width="3"/>`}${feature?.centers.map((v,i)=>`<text x="${v.x}" y="${v.y}" text-anchor="middle" font-size="12" font-weight="bold">В${i+1}</text>`).join('')||''}${referenceSvg(room,pts)}${printVertexSvg(pts,360,224)}</svg>`
       const roomData=jobRooms[jobRooms.length-1]
@@ -1236,11 +1251,17 @@ export default function App() {
         </div>)}
       </div>
       <h3 style={{marginTop:20}}>Габаритні розміри</h3>
-      <p className="muted">Фактичні максимальні габарити стелі. Для складної форми можуть використовуватися для кошторису.</p>
-      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12}}>
-        <label style={labelStyle}>Габаритна ширина, см<CmInput key={room.id+'overallWidth'} style={inputStyle} value={room.overallWidth} onChange={v=>updateRoom(room.id,{overallWidth:v})} placeholder="0"/></label>
-        <label style={labelStyle}>Габаритна висота, см<CmInput key={room.id+'overallHeight'} style={inputStyle} value={room.overallHeight} onChange={v=>updateRoom(room.id,{overallHeight:v})} placeholder="0"/></label>
-      </div>
+      {(()=>{const manual=usesManualBounds(room.overallBoundsMode,room.overallWidth,room.overallHeight),automatic=automaticRoomBounds(room);return <>
+        <div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:10}}>
+          <button type="button" aria-pressed={!manual} style={{...buttonStyle,background:!manual?'#ffb900':'#405263',color:!manual?'#18222c':'#fff'}} onClick={()=>updateRoom(room.id,{overallBoundsMode:'auto',overallWidth:undefined,overallHeight:undefined})}>Автоматично</button>
+          <button type="button" aria-pressed={manual} style={{...buttonStyle,background:manual?'#ffb900':'#405263',color:manual?'#18222c':'#fff'}} onClick={()=>{if(!manual)updateRoom(room.id,{overallBoundsMode:'manual',overallWidth:automatic?String(automatic.width):'',overallHeight:automatic?String(automatic.height):''})}}>Вручну</button>
+        </div>
+        {manual?<><p className="muted">Введені вручну габарити мають пріоритет і не змінюються автоматично.</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12}}>
+          <label style={labelStyle}>Габаритна ширина, см<CmInput key={room.id+'overallWidth'} style={inputStyle} value={room.overallWidth} onChange={v=>updateRoom(room.id,{overallWidth:v,overallBoundsMode:'manual'})} placeholder="0"/></label>
+          <label style={labelStyle}>Габаритна висота, см<CmInput key={room.id+'overallHeight'} style={inputStyle} value={room.overallHeight} onChange={v=>updateRoom(room.id,{overallHeight:v,overallBoundsMode:'manual'})} placeholder="0"/></label>
+        </div>{automatic&&<p className="muted">За геометрією: {formatCm(automatic.width)} × {formatCm(automatic.height)}.</p>}</>:automatic?<><div className="info-row"><span>Габаритна ширина</span><b>{formatCm(automatic.width)}</b></div><div className="info-row"><span>Габаритна висота</span><b>{formatCm(automatic.height)}</b></div><p style={{color:'#60c692'}}>✓ За замірами: висота вздовж A–B, ширина перпендикулярно. Перераховується при зміні замірів.</p></>:<p style={{color:'#ffd27a'}}>Недостатньо підтверджених замірів для автоматичних габаритів. Якщо всі кути прямі, познач це в побудові; інакше додай діагоналі або введи габарити вручну.</p>}
+        <p className="muted">Якщо полотно потрібно рахувати в іншому напрямку, вибери «Вручну».</p>
+      </>})()}
     </div>
   }
 
@@ -1317,7 +1338,7 @@ export default function App() {
       <div className="info-row"><span>Реальна площа {room.actualAreaOverride ? '(вручну)' : '(розрахункова)'}</span><b>{fmtArea(real)}</b></div>
       <div className="info-row"><span>Площа по габаритах (ширина × висота)</span><b>{fmtArea(bounds)}</b></div>
       <div className="room-area"><span>До кошторису</span><strong>{fmtArea(billable)}</strong></div>
-      {billable===null && <p style={{color:'#ffd27a'}}>{mode==='bounds'?'Введи обидва габарити вище.':'Введи сторони й діагоналі або реальну площу вручну.'}</p>}
+      {billable===null && <p style={{color:'#ffd27a'}}>{mode==='bounds'?'Побудуй контур за замірами або введи обидва габарити вручну.':'Введи сторони й діагоналі або реальну площу вручну.'}</p>}
       <p className="muted">Вибір впливає на вартість полотна в кошторисі. Креслення та фактичний периметр не змінюються.</p>
     </div>
   }
