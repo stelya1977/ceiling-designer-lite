@@ -4,7 +4,7 @@ export function holidayForDate(date:Date){
  const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Kyiv',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date)
  const get=(type:string)=>Number(parts.find(p=>p.type===type)?.value)
  const month=get('month'),day=get('day'),year=get('year')
- return {snow:month===12||(month===1&&day<=7),key:year+'-'+month+'-'+day,
+ return {snow:month===12||month===1||month===2,key:year+'-'+month+'-'+day,
   greeting:month===12&&day===25?'З Різдвом Христовим!':month===12&&day===31?'З прийдешнім Новим роком!':month===1&&day===1?'З Новим роком!':'',
   music:month===1&&day===1,year:month===12?year+1:year}
 }
