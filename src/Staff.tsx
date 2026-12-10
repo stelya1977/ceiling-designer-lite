@@ -1,3 +1,4 @@
+import HolidayEffects from './HolidayEffects'
 import { useEffect, useState, type ReactNode, type FormEvent } from 'react'
 import {usePageHistory} from './usePageHistory'
 import type { Session } from '@supabase/supabase-js'
@@ -53,9 +54,9 @@ export function AccountGate({children}:{children:ReactNode}){
   },[uid,retry])
   async function login(e:FormEvent){e.preventDefault();setBusy(true);setError('');try{const r=await supabase.auth.signInWithPassword({email:accountEmail(email),password});if(r.error)throw r.error;setPassword('')}catch(e){setError(errText(e))}finally{setBusy(false)}}
   async function logout(){try{if(access?.role==='worker'){try{await disableDevicePush()}catch{/* Lock-screen push contains no personal data. */}}const r=await supabase.auth.signOut({scope:'local'});if(r.error)throw r.error;setAccess(null)}catch(e){setError(errText(e))}}
-  if(uid&&access?.uid===uid&&access.role==='owner')return <>{children}</>
-  if(uid&&access?.uid===uid&&access.role==='observer')return <ObserverPortal key={uid} name={access.name} onLogout={()=>void logout()}/>
-  if(uid&&access?.uid===uid&&access.role==='worker')return <WorkerPortal key={uid} name={access.name} uid={uid} onLogout={()=>void logout()}/>
+  if(uid&&access?.uid===uid&&access.role==='owner')return <>{children}<HolidayEffects key={uid} owner/></>
+  if(uid&&access?.uid===uid&&access.role==='observer')return <><ObserverPortal key={uid} name={access.name} onLogout={()=>void logout()}/><HolidayEffects key={uid}/></>
+  if(uid&&access?.uid===uid&&access.role==='worker')return <><WorkerPortal key={uid} name={access.name} uid={uid} onLogout={()=>void logout()}/><HolidayEffects key={uid}/></>
   return <Shell><div className="panel form-panel" style={{marginTop:20}}>{!ready?<p>Перевірка сеансу…</p>:!uid?<form className="form-panel" onSubmit={login}><h1>Вхід</h1><p className="muted">Власник, монтажники та спостерігачі входять під окремими обліковими записами.</p><label>Логін або електронна пошта<input type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="Логін монтажника або пошта власника" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Пароль<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label><button className="button primary" type="submit" disabled={busy}>Увійти</button></form>:<><h1>{access?.role==='denied'?'Доступ не надано':'Перевірка прав доступу'}</h1><p className="muted">{access?.role==='denied'?'Зверніться до адміністратора.':'Потрібне підключення до сервера.'}</p><button className="button secondary" onClick={()=>setRetry(n=>n+1)}>Повторити</button> <button className="button secondary" onClick={()=>void logout()}>Вийти</button></>}{error&&<p role="alert" style={{color:'#ffb4b4'}}>{error}</p>}</div></Shell>
 }
 export function StaffManager({owner,estimate,options,printReport,initialTab='team'}:{printReport:ReportPrinter;initialTab?:'team'|'payroll';owner:string;estimate:(p:unknown)=>PayrollEstimate;options:PayrollOption[]}){
