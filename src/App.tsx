@@ -405,6 +405,7 @@ export default function App() {
   const discountPercent = estimateProject?.discountPercent || '0'
   const discountAmount = estimateProject?.discountAmount || ''
   const discountMode = estimateProject?.discountMode || 'percent'
+  const adjustmentDirection = estimateProject?.adjustmentDirection || 'discount'
   const roundedEstimate = !!estimateProject?.roundedEstimate
 
   const [networkOnline, setNetworkOnline] = useState(navigator.onLine)
@@ -981,9 +982,9 @@ export default function App() {
     setDiscountOpen(false)
   }
 
-  function updateEstimateTerms(percent:string,rounded:boolean,mode:'percent'|'amount'=discountMode,fixed:string=discountAmount) {
+  function updateEstimateTerms(percent:string,rounded:boolean,mode:'percent'|'amount'=discountMode,fixed:string=discountAmount,direction:'discount'|'markup'=adjustmentDirection,reason=estimateProject?.adjustmentReason||'') {
     if(!estimateProject)return
-    const updated={...estimateProject,discountPercent:percent,discountMode:mode,discountAmount:fixed,roundedEstimate:rounded}
+    const updated={...estimateProject,discountPercent:percent,discountMode:mode,discountAmount:fixed,roundedEstimate:rounded,adjustmentDirection:direction,adjustmentReason:reason}
     setEstimateProject(updated)
     if(updated.id!=='Чернетка'){setProjects(prev=>prev.map(p=>p.id===updated.id?updated:p));setActive(prev=>prev?.id===updated.id?updated:prev)}
   }
@@ -991,8 +992,19 @@ export default function App() {
   function matchEstimateToPayment(base:number) {
     if(!estimateProject)return
     const received=payment(base,estimateProject).deposit+payment(base,estimateProject).final
-    if(received<=0||received>Math.round(base)){alert('Отримана сума перевищує вартість позицій без знижки. Перевір комплектуючі та ціни або залиш переплату.');return}
-    updateEstimateTerms('0',false,'amount',String(Math.max(0,base-received)))
+    if(received<=0)return
+    setEstimateTarget(base,Math.round(received))
+  }
+  function setEstimateTarget(base:number,target:number){
+    if(!Number.isSafeInteger(target)||target<0||target>9999999999){alert('Введи коректну кінцеву суму цілими гривнями.');return}
+    updateEstimateTerms('0',false,'amount',String(Math.abs(target-base)),target>=base?'markup':'discount')
+  }
+  function askEstimateTarget(base:number,current:number){
+    const raw=window.prompt('Кінцева вартість замовлення (разом із завдатком), грн:',String(current))
+    if(raw===null)return
+    const clean=raw.trim().replace(/\s/g,'')
+    if(!/^\d+$/.test(clean)){alert('Введи кінцеву суму цілими гривнями.');return}
+    setEstimateTarget(base,Number(clean))
   }
 
   function formatMeasurementDate(value?: string) {
@@ -1008,7 +1020,7 @@ export default function App() {
     if (missingBounds(estimateProject)) { alert('Введи габаритну ширину й висоту в усіх кімнатах, де вибрано «По габаритах».'); return }
     const sections = estimateRows(estimateProject,detailed)
     const base = sections.reduce((sum, section) => sum + section.total, 0)
-    const {total,discount,discountLabel} = payment(base,estimateProject)
+    const {total,discount,discountLabel,markup,markupLabel,discounted} = payment(base,estimateProject)
     const deposit = num(estimateProject.deposit)
     const final = payment(base,estimateProject).final
     const balance = Math.max(0, total - deposit - final)
@@ -1017,7 +1029,7 @@ export default function App() {
     const filename = exportName(estimateProject, detailed ? 'Детальний кошторис' : 'Кошторис по кімнатах')
     const preciseMoney = (n:number) => `${n.toLocaleString('uk-UA',{maximumFractionDigits:2})} грн`
     const rowsHtml = sections.map(section => `<section class="room"><h2>${escapeHtml(section.room.name)}</h2><table>${detailed ? '<thead><tr><th>Найменування</th><th>Кількість</th><th>Ціна за од.</th><th>Сума</th></tr></thead>' : ''}<tbody>${detailed ? section.detailedRows.map(row => `<tr><td>${escapeHtml(row.label)}</td><td>${row.quantity.toLocaleString('uk-UA',{maximumFractionDigits:3})} ${escapeHtml(row.unit)}</td><td>${preciseMoney(row.unitPrice)}</td><td>${preciseMoney(row.amount)}</td></tr>`).join('') : section.rows.map(row => `<tr><td>${escapeHtml(row.label)}</td><td>${moneyText(row.amount)}</td></tr>`).join('')}<tr class="subtotal"><td colspan="${detailed?3:1}">Разом за кімнату</td><td>${detailed?preciseMoney(section.total):moneyText(section.total)}</td></tr></tbody></table></section>`).join('')
-    const html = brandHtml(`<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${escapeHtml(filename)}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#202a33;background:#fff;padding:32px;max-width:900px;margin:auto}h1{font-size:28px;margin:0 0 8px}p{color:#596675;margin:4px 0 24px}.room{margin:22px 0;page-break-inside:auto}tr{break-inside:avoid}thead{display:table-header-group}h2{font-size:19px;border-bottom:2px solid #e4a900;padding-bottom:8px}table{width:100%;border-collapse:collapse}th{text-align:left;background:#f5f7f9;padding:8px 4px}th:not(:first-child),td:not(:first-child){text-align:right;white-space:nowrap}td{padding:9px 4px;border-bottom:1px solid #e4e8ec}td:last-child{text-align:right;white-space:nowrap;font-weight:600}.subtotal td{font-weight:700;background:#f5f7f9}.total{margin-top:26px;padding:18px;background:#f5f7f9;font-size:24px;font-weight:700;text-align:right}.discount{text-align:right;color:#596675}@media print{body{padding:0}}</style></head><body><h1>${detailed?'Детальний кошторис':'Кошторис'}</h1><small>CEILING DESIGNER PRO</small><p>Замовник: ${escapeHtml(estimateProject.client || '—')} · Телефон: ${escapeHtml(estimateProject.phone || '—')}<br>Об’єкт: ${escapeHtml(estimateProject.address || '—')}<br>Дата заміру: ${formatMeasurementDate(estimateProject.measurementDate)}</p>${rowsHtml}<p class="discount">Сума без знижки: ${moneyText(base)}</p>${discount>0 ? `<p class="discount">${discountLabel}: −${moneyText(discount)}</p>` : ''}${Math.round(base-discount)>total?`<p class="discount">Заокруглення: −${moneyText(Math.round(base-discount)-total)}</p>`:''}<div class="total">Вартість замовлення: ${moneyText(total)}<br><small>Завдаток: ${moneyText(deposit)}<br>${final>0?`Остаточна оплата: ${moneyText(final)}<br>`:''}Залишок до оплати: ${moneyText(balance)}${deposit+final>total?`<br>Переплата: ${moneyText(deposit+final-total)}`:''}</small></div></body></html>`,true,format,qr)
+    const html = brandHtml(`<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${escapeHtml(filename)}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#202a33;background:#fff;padding:32px;max-width:900px;margin:auto}h1{font-size:28px;margin:0 0 8px}p{color:#596675;margin:4px 0 24px}.room{margin:22px 0;page-break-inside:auto}tr{break-inside:avoid}thead{display:table-header-group}h2{font-size:19px;border-bottom:2px solid #e4a900;padding-bottom:8px}table{width:100%;border-collapse:collapse}th{text-align:left;background:#f5f7f9;padding:8px 4px}th:not(:first-child),td:not(:first-child){text-align:right;white-space:nowrap}td{padding:9px 4px;border-bottom:1px solid #e4e8ec}td:last-child{text-align:right;white-space:nowrap;font-weight:600}.subtotal td{font-weight:700;background:#f5f7f9}.total{margin-top:26px;padding:18px;background:#f5f7f9;font-size:24px;font-weight:700;text-align:right}.discount{text-align:right;color:#596675}@media print{body{padding:0}}</style></head><body><h1>${detailed?'Детальний кошторис':'Кошторис'}</h1><small>CEILING DESIGNER PRO</small><p>Замовник: ${escapeHtml(estimateProject.client || '—')} · Телефон: ${escapeHtml(estimateProject.phone || '—')}<br>Об’єкт: ${escapeHtml(estimateProject.address || '—')}<br>Дата заміру: ${formatMeasurementDate(estimateProject.measurementDate)}</p>${rowsHtml}<p class="discount">Сума без коригування: ${moneyText(base)}</p>${discount>0 ? `<p class="discount">${discountLabel}: −${moneyText(discount)}</p>` : ''}${markup>0?`<p class="discount">${markupLabel}: +${moneyText(markup)}</p>`:''}${Math.round(discounted)>total?`<p class="discount">Заокруглення: −${moneyText(Math.round(discounted)-total)}</p>`:''}<div class="total">Вартість замовлення: ${moneyText(total)}<br><small>Завдаток: ${moneyText(deposit)}<br>${final>0?`Остаточна оплата: ${moneyText(final)}<br>`:''}Залишок до оплати: ${moneyText(balance)}${deposit+final>total?`<br>Переплата: ${moneyText(deposit+final-total)}`:''}</small></div></body></html>`,true,format,qr)
     if (format === 'pdf') {
       const win = window.open('', '_blank')
       if (!win) { alert('Дозволь спливаючі вікна для збереження PDF.'); return }
@@ -1210,7 +1222,7 @@ export default function App() {
       grouped.set(label, current)
     }))
     const base = sections.reduce((sum, section) => sum + section.total, 0)
-    const {total,discount,discountLabel} = payment(base,estimateProject)
+    const {total,discount,discountLabel,markup,markupLabel,discounted} = payment(base,estimateProject)
     const deposit = num(estimateProject.deposit)
     const final = payment(base,estimateProject).final
     const balance = Math.max(0, total - deposit - final)
@@ -1218,7 +1230,7 @@ export default function App() {
     const moneyText = (n: number) => `${Math.round(n).toLocaleString('uk-UA')} грн`
     const rowsHtml = [...grouped.values()].map(row => `<tr><td>${escapeHtml(row.label)}</td><td>${moneyText(row.amount)}</td></tr>`).join('')
     const roomsHtml = `<p>Кількість кімнат: ${estimateProject.rooms.length}</p>`
-    const html = brandHtml(`<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${escapeHtml(filename)}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#202a33;background:#fff;padding:32px;max-width:900px;margin:auto}h1{font-size:28px;margin:0 0 8px}p{color:#596675;margin:4px 0 18px}table{width:100%;border-collapse:collapse;margin-top:20px}td{padding:11px 5px;border-bottom:1px solid #e4e8ec}td:last-child{text-align:right;white-space:nowrap;font-weight:700}.total{margin-top:26px;padding:18px;background:#f5f7f9;font-size:23px;font-weight:700;text-align:right}.small{font-size:15px;line-height:1.7}@media print{body{padding:0}}</style></head><body><h1>Загальний кошторис об’єкта <small style="font-size:11px">CEILING DESIGNER PRO</small></h1><p>Замовник: ${escapeHtml(estimateProject.client || '—')} · Телефон: ${escapeHtml(estimateProject.phone || '—')}<br>Адреса: ${escapeHtml(estimateProject.address || '—')}<br>Дата заміру: ${formatMeasurementDate(estimateProject.measurementDate)}<br>${roomsHtml}</p><table>${rowsHtml}</table><p style="text-align:right">Сума без знижки: ${moneyText(base)}</p>${discount > 0 ? `<p style="text-align:right">${discountLabel}: −${moneyText(discount)}</p>` : ''}${Math.round(base-discount)>total?`<p style="text-align:right">Заокруглення: −${moneyText(Math.round(base-discount)-total)}</p>`:''}<div class="total">Разом за об’єкт: ${moneyText(total)}<div class="small">Завдаток: ${moneyText(deposit)}<br>${final>0?`Остаточна оплата: ${moneyText(final)}<br>`:''}Залишок до оплати: ${moneyText(balance)}</div></div></body></html>`,true,format,qr)
+    const html = brandHtml(`<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>${escapeHtml(filename)}</title><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#202a33;background:#fff;padding:32px;max-width:900px;margin:auto}h1{font-size:28px;margin:0 0 8px}p{color:#596675;margin:4px 0 18px}table{width:100%;border-collapse:collapse;margin-top:20px}td{padding:11px 5px;border-bottom:1px solid #e4e8ec}td:last-child{text-align:right;white-space:nowrap;font-weight:700}.total{margin-top:26px;padding:18px;background:#f5f7f9;font-size:23px;font-weight:700;text-align:right}.small{font-size:15px;line-height:1.7}@media print{body{padding:0}}</style></head><body><h1>Загальний кошторис об’єкта <small style="font-size:11px">CEILING DESIGNER PRO</small></h1><p>Замовник: ${escapeHtml(estimateProject.client || '—')} · Телефон: ${escapeHtml(estimateProject.phone || '—')}<br>Адреса: ${escapeHtml(estimateProject.address || '—')}<br>Дата заміру: ${formatMeasurementDate(estimateProject.measurementDate)}<br>${roomsHtml}</p><table>${rowsHtml}</table><p style="text-align:right">Сума без коригування: ${moneyText(base)}</p>${discount > 0 ? `<p style="text-align:right">${discountLabel}: −${moneyText(discount)}</p>` : ''}${markup>0?`<p style="text-align:right">${markupLabel}: +${moneyText(markup)}</p>`:''}${Math.round(discounted)>total?`<p style="text-align:right">Заокруглення: −${moneyText(Math.round(discounted)-total)}</p>`:''}<div class="total">Разом за об’єкт: ${moneyText(total)}<div class="small">Завдаток: ${moneyText(deposit)}<br>${final>0?`Остаточна оплата: ${moneyText(final)}<br>`:''}Залишок до оплати: ${moneyText(balance)}</div></div></body></html>`,true,format,qr)
     if (format === 'pdf') {
       const win = window.open('', '_blank')
       if (!win) { alert('Дозволь спливаючі вікна для збереження PDF.'); return }
@@ -1630,7 +1642,7 @@ export default function App() {
               {(() => {
                 const sections = estimateRows(estimateProject)
                 const base = sections.reduce((sum, section) => sum + section.total, 0)
-                const {total:payable,discount,discountLabel} = payment(base,estimateProject)
+                const {total:payable,discount,discountLabel,markup,markupLabel,discounted} = payment(base,estimateProject)
                 const deposit = num(estimateProject.deposit)
                 const rooms = estimateProject.rooms
                 const legacyRooms = rooms.filter(room=>!room.pricing)
@@ -1665,10 +1677,12 @@ export default function App() {
                   {qty('Магнітні решітки SK 3.0', count(room => (room.components?.sk30Items || []).reduce((v, item) => v + Number(item.grilles || 0), 0)))}
                   {(()=>{const totals=new Map<string,{label:string;quantity:number;unit:string}>();for(const room of rooms){if(!room.pricing)continue;for(const m of calculate(room.pricing,roomArea(room)||0,roomPerimeter(room)||0).materials){if(m.unit==='м²')continue;const key=m.label+'|'+m.unit;const old=totals.get(key);totals.set(key,{...m,quantity:(old?.quantity||0)+m.quantity})}}return [...totals.values()].map(m=>metric(m.label,m.quantity,m.unit))})()}
                   <h2 style={{ marginTop: 22 }}>Оплата</h2>
-                  <div className="info-row"><span>Сума без знижки</span><b>{money(base)}</b></div>
+                  <div className="info-row"><span>Сума без коригування</span><b>{money(base)}</b></div>
                   {discount > 0 && <div className="info-row"><span>{discountLabel}</span><b>−{money(discount)}</b></div>}
-                  {Math.round(base-discount)>payable&&<div className="info-row"><span>Заокруглення</span><b>−{money(Math.round(base-discount)-payable)}</b></div>}
-                  <div className="info-row"><b>Разом до оплати (зі знижкою)</b><b>{money(payable)}</b></div>
+                  {markup > 0 && <div className="info-row"><span>{markupLabel}</span><b>+{money(markup)}</b></div>}
+                  {(discount>0||markup>0)&&estimateProject.adjustmentReason?.trim()&&<div className="info-row"><span>Причина коригування</span><b>{estimateProject.adjustmentReason}</b></div>}
+                  {Math.round(discounted)>payable&&<div className="info-row"><span>Заокруглення</span><b>−{money(Math.round(discounted)-payable)}</b></div>}
+                  <div className="info-row"><b>Разом до оплати</b><b>{money(payable)}</b></div>
                   <label style={{ ...labelStyle, marginTop: 8 }}>Внесений завдаток, грн
                     <NumericInput key={estimateProject.id + "-deposit"} style={inputStyle} integer commitOnBlur value={estimateProject.deposit || ''} onChange={updateEstimateDeposit} placeholder="Введи суму завдатку" />
                     <p className="muted">Зміна суми зберігається після виходу з поля. Додана сума отримує сьогоднішню дату; зменшення виправляє останні записи. Старі дати можна вказати у «Фінансах».</p>
@@ -1677,15 +1691,18 @@ export default function App() {
                   {payment(base,estimateProject).final>0 && <div className="info-row"><span>Остаточна оплата</span><b>{money(payment(base,estimateProject).final)}</b></div>}
                   {estimateProject.completedAt&&payment(base,estimateProject).final>0&&<button className="button secondary" disabled={correctingPayment||cloud.busy||!!cloud.conflict} onClick={()=>void correctFinalPayment(estimateProject)}>Виправити отриману суму</button>}
                   {deposit+payment(base,estimateProject).final > payable && <p style={{color:'#ffc247'}}>Переплата: {money(deposit+payment(base,estimateProject).final-payable)}. Фактично отримано: {money(deposit+payment(base,estimateProject).final)}.</p>}
-                  {!!(estimateProject.archivedAt||estimateProject.completedAt)&&<div style={{marginTop:12,padding:12,border:'1px solid #647586',borderRadius:10}}><b>Коригування архівного кошторису</b><p className="muted">Змінює тільки знижку та підсумок кошторису. Завдаток, остаточна оплата, дата завершення й записи монтажників залишаються.</p><button className="button primary full" disabled={deposit+payment(base,estimateProject).final<=0||deposit+payment(base,estimateProject).final>Math.round(base)} onClick={()=>matchEstimateToPayment(base)}>Прирівняти кошторис до отриманої суми · {money(deposit+payment(base,estimateProject).final)}</button>{deposit+payment(base,estimateProject).final>Math.round(base)&&<p className="muted">Отримано більше, ніж коштують усі позиції без знижки. Для зміни підсумку перевір ціни або кількість у кімнатах.</p>}</div>}
+                  {!!(estimateProject.archivedAt||estimateProject.completedAt)&&<div style={{marginTop:12,padding:12,border:'1px solid #647586',borderRadius:10}}><b>Коригування архівного кошторису</b><p className="muted">Змінює коригування та підсумок кошторису. Завдаток, остаточна оплата, дата завершення й записи монтажників залишаються.</p><button className="button primary full" disabled={deposit+payment(base,estimateProject).final<=0} onClick={()=>matchEstimateToPayment(base)}>Прирівняти кошторис до отриманої суми · {money(deposit+payment(base,estimateProject).final)}</button></div>}
                   <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap', marginTop: 14 }}>
                     <button className="button secondary" onClick={() => updateEstimateTerms(discountPercent,!roundedEstimate)}>{roundedEstimate ? 'Скасувати заокруглення' : 'Заокруглити до сотень'}</button>
                     <button className="button secondary" onClick={() => setDiscountOpen(v => !v)}>Коригування</button>
                   </div>
                   {discountOpen && <div style={{ display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap', padding: 12, background: '#1a2834', borderRadius: 10, marginTop: 14 }}>
-                    <label style={{...labelStyle,flex:'1 1 140px'}}>Тип знижки<select style={inputStyle} value={discountMode} onChange={e=>updateEstimateTerms('0',roundedEstimate,e.target.value as 'percent'|'amount','')}><option value="percent">Відсотки (%)</option><option value="amount">Гривні (грн)</option></select></label>
-                    <label style={{...labelStyle,flex:'1 1 150px',marginBottom:0}}>Знижка, {discountMode==='amount'?'грн':'%'}<NumericInput key={discountMode} style={inputStyle} max={discountMode==='amount'?Math.max(0,base):100} value={discountMode==='amount'?discountAmount:discountPercent} onChange={value=>discountMode==='amount'?updateEstimateTerms('0',roundedEstimate,'amount',value):updateEstimateTerms(value,roundedEstimate,'percent','')}/></label>
-                    <span className="muted">Застосовується до загальної суми</span>
+                    <div style={{display:'flex',gap:8,width:'100%',flexWrap:'wrap'}}>{([['discount','Знижка'],['markup','Націнка']] as const).map(([direction,label])=><button key={direction} className={'button '+(adjustmentDirection===direction?'primary':'secondary')} aria-pressed={adjustmentDirection===direction} onClick={()=>{if(adjustmentDirection!==direction)updateEstimateTerms('0',roundedEstimate,discountMode,'',direction)}}>{label}</button>)}</div>
+                    <label style={{...labelStyle,flex:'1 1 140px'}}>Тип коригування<select style={inputStyle} value={discountMode} onChange={e=>updateEstimateTerms('0',roundedEstimate,e.target.value as 'percent'|'amount','')}><option value="percent">Відсотки (%)</option><option value="amount">Гривні (грн)</option></select></label>
+                    <label style={{...labelStyle,flex:'1 1 150px',marginBottom:0}}>{adjustmentDirection==='markup'?'Націнка':'Знижка'}, {discountMode==='amount'?'грн':'%'}<NumericInput key={adjustmentDirection+discountMode} style={inputStyle} max={adjustmentDirection==='discount'?(discountMode==='amount'?Math.max(0,base):100):discountMode==='amount'?Math.max(0,9999999999-base):base>0?Math.max(0,(9999999999-base)*100/base):undefined} value={discountMode==='amount'?discountAmount:discountPercent} onChange={value=>discountMode==='amount'?updateEstimateTerms('0',roundedEstimate,'amount',value):updateEstimateTerms(value,roundedEstimate,'percent','')}/></label>
+                    <label style={{...labelStyle,flex:'1 1 100%'}}>Причина коригування (необов’язково)<input style={inputStyle} maxLength={500} value={estimateProject.adjustmentReason||''} onChange={e=>updateEstimateTerms(discountPercent,roundedEstimate,discountMode,discountAmount,adjustmentDirection,e.target.value)} placeholder="Наприклад, складність монтажу"/></label>
+                    <button className="button secondary full" onClick={()=>askEstimateTarget(base,payable)}>Встановити кінцеву суму</button>
+                    <span className="muted">Коригування враховується в загальній вартості та базі зарплати. Причина — внутрішня примітка, у PDF клієнта не друкується.</span>
                   </div>}
                 </>
               })()}
