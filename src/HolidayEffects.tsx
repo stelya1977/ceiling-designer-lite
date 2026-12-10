@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useState} from 'react'
 
 export function holidayForDate(date:Date){
  const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Kyiv',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date)
@@ -9,60 +9,16 @@ export function holidayForDate(date:Date){
   music:month===1&&day===1,year:month===12?year+1:year}
 }
 function readDisabled(){try{return localStorage.getItem('ceiling-holiday-disabled')==='1'}catch{return false}}
-function readMusicDisabled(){try{return localStorage.getItem('ceiling-holiday-music-off')==='1'}catch{return false}}
-// Original short bell melody, synthesized offline; not the ABBA recording.
-function festiveChime():Blob{
- const notes=[72,76,79,81,79,74,77,81,84,83,79,76,74,72,76,79,84]
- const rate=22050,step=.42,seconds=notes.length*step+1.4,n=Math.ceil(rate*seconds)
- const bytes=new ArrayBuffer(44+n*2),v=new DataView(bytes),s=new Float32Array(n)
- const str=(at:number,t:string)=>{for(let i=0;i<t.length;i++)v.setUint8(at+i,t.charCodeAt(i))}
- str(0,'RIFF');v.setUint32(4,36+n*2,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,n*2,true)
- notes.forEach((note,i)=>{const hz=440*2**((note-69)/12),start=Math.round(i*step*rate);for(let j=0;j<Math.min(n-start,Math.floor(rate*1.4));j++){const t=j/rate,a=Math.min(1,t/.012)*Math.exp(-t*4.2);s[start+j]+=.25*a*(Math.sin(2*Math.PI*hz*t)+.28*Math.sin(2*Math.PI*hz*2.01*t)+.12*Math.sin(2*Math.PI*hz*3.99*t))}})
- for(let i=0;i<n;i++)v.setInt16(44+i*2,Math.round(Math.max(-1,Math.min(1,s[i]))*32767),true)
- return new Blob([bytes],{type:'audio/wav'})
-}
 const flakes=Array.from({length:22},(_,i)=>({left:(i*37.1+3)%100,delay:-(i*1.73)%16,duration:10+(i*7%11),size:11+i*13%13,opacity:.18+(i%5)*.08}))
-export default function HolidayEffects({owner=false}:{owner?:boolean}){
+export default function HolidayEffects(){
  const [date,setDate]=useState(()=>holidayForDate(new Date()))
  const [disabled,setDisabled]=useState(readDisabled)
- const [musicOff,setMusicOff]=useState(readMusicDisabled)
  const [dismissed,setDismissed]=useState('')
- const [settings,setSettings]=useState(false)
- const [playing,setPlaying]=useState(false)
- const [audioMessage,setAudioMessage]=useState('')
- const audioRef=useRef<HTMLAudioElement|null>(null)
- const previewRef=useRef<{audio:HTMLAudioElement;url:string}|null>(null)
- const [previewPlaying,setPreviewPlaying]=useState(false)
- function stopPreview(){const p=previewRef.current;if(p){p.audio.onended=null;p.audio.onerror=null;p.audio.pause();URL.revokeObjectURL(p.url);previewRef.current=null}setPreviewPlaying(false)}
- useEffect(()=>()=>{const p=previewRef.current;if(p){p.audio.onended=null;p.audio.onerror=null;p.audio.pause();URL.revokeObjectURL(p.url);previewRef.current=null}},[])
- function previewMusic(){
-  if(previewRef.current){stopPreview();return}
-  const url=URL.createObjectURL(festiveChime()),audio=new Audio(url)
-  audio.volume=.35;previewRef.current={audio,url};audioRef.current?.pause()
-  setPreviewPlaying(true);setAudioMessage('')
-  audio.onended=stopPreview;audio.onerror=()=>{stopPreview();setAudioMessage('Не вдалося відтворити мелодію.')}
-  void audio.play().catch(()=>{if(previewRef.current?.audio===audio){stopPreview();setAudioMessage('Не вдалося запустити звук.')}})
- }
- const allowMusic=date.music&&!disabled&&!musicOff
- useEffect(()=>{
-  if(!allowMusic){setPlaying(false);return}
-  const url=URL.createObjectURL(festiveChime()),audio=new Audio(url)
-  audio.volume=.35;audio.preload='auto';audioRef.current=audio
-  const play=()=>{void audio.play().catch(()=>{if(audioRef.current===audio)setAudioMessage('Натисни ▶, щоб увімкнути музику.')})}
-  audio.onplay=()=>{setPlaying(true);setAudioMessage('')}
-  audio.onpause=()=>setPlaying(false);audio.onended=()=>setPlaying(false)
-  audio.onerror=()=>{setPlaying(false);setAudioMessage('Не вдалося відтворити святкову музику.')}
-  play()
-  return()=>{audio.onplay=null;audio.onpause=null;audio.onended=null;audio.onerror=null;audio.pause();audioRef.current=null;URL.revokeObjectURL(url)}
- },[allowMusic,date.key])
- function playMusic(){const a=audioRef.current;if(!a)return;if(a.paused){if(a.ended)a.currentTime=0;void a.play().catch(()=>setAudioMessage('Не вдалося запустити звук.'))}else a.pause()}
  useEffect(()=>{const tick=()=>setDate(holidayForDate(new Date()));const id=window.setInterval(tick,30000);window.addEventListener('focus',tick);document.addEventListener('visibilitychange',tick);return()=>{window.clearInterval(id);window.removeEventListener('focus',tick);document.removeEventListener('visibilitychange',tick)}},[])
- useEffect(()=>{if(!date.greeting||date.music)return;const id=window.setTimeout(()=>setDismissed(date.key),14000);return()=>window.clearTimeout(id)},[date.key,date.greeting,date.music])
+ useEffect(()=>{if(!date.greeting)return;const id=window.setTimeout(()=>setDismissed(date.key),14000);return()=>window.clearTimeout(id)},[date.key,date.greeting])
  function toggle(){const next=!disabled;setDisabled(next);try{localStorage.setItem('ceiling-holiday-disabled',next?'1':'0')}catch{}}
- function toggleMusic(){const next=!musicOff;setMusicOff(next);try{localStorage.setItem('ceiling-holiday-music-off',next?'1':'0')}catch{}}
  if(!date.snow)return null
  const showGreeting=!disabled&&!!date.greeting&&dismissed!==date.key
- const showMusic=allowMusic
  return <>
   <style>{`
   .nsk-holiday-snow{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:30}
@@ -80,16 +36,13 @@ export default function HolidayEffects({owner=false}:{owner?:boolean}){
   @media print{.nsk-holiday-snow,.nsk-holiday-greeting,.nsk-holiday-actions{display:none!important}}
   `}</style>
   {!disabled&&<div className="nsk-holiday-snow" aria-hidden="true">{flakes.map((f,i)=><span key={i} className="nsk-holiday-flake" style={{left:f.left+'%',fontSize:f.size,opacity:f.opacity,animationDuration:f.duration+'s',animationDelay:f.delay+'s'}}>❄</span>)}</div>}
-  <div className="nsk-holiday-actions">{owner&&<button className="nsk-holiday-toggle" onClick={()=>{if(settings)stopPreview();setSettings(v=>!v)}} aria-label="Налаштування святкової музики">♫ Музика</button>}{date.music&&!disabled&&dismissed===date.key&&<button className="nsk-holiday-toggle" onClick={musicOff?toggleMusic:playMusic}>{musicOff?'♫ Увімкнути':playing?'⏸ Музика':'▶ Музика'}</button>}<button className="nsk-holiday-toggle" onClick={toggle} aria-label={disabled?'Увімкнути святкові ефекти':'Вимкнути святкові ефекти'}>{disabled?'❄ Увімкнути':'❄ Вимкнути'}</button></div>
-  {(showGreeting||(owner&&settings))&&<aside className="nsk-holiday-greeting" aria-label="Святкове привітання">
-   <button className="nsk-holiday-close" aria-label="Закрити привітання" onClick={()=>{setDismissed(date.key);setSettings(false);stopPreview()}}>×</button>
+  <div className="nsk-holiday-actions"><button className="nsk-holiday-toggle" onClick={toggle} aria-label={disabled?'Увімкнути святкові ефекти':'Вимкнути святкові ефекти'}>{disabled?'❄ Увімкнути':'❄ Вимкнути'}</button></div>
+  {showGreeting&&<aside className="nsk-holiday-greeting" aria-label="Святкове привітання">
+   <button className="nsk-holiday-close" aria-label="Закрити привітання" onClick={()=>setDismissed(date.key)}>×</button>
    <div aria-hidden="true" style={{fontSize:25,letterSpacing:8}}>{date.music?'✨🎄✨':'❄ ⭐ ❄'}</div>
-   <h2>{showGreeting?date.greeting:'Святкова музика'}</h2>
+   <h2>{date.greeting}</h2>
    {date.music&&<div style={{fontSize:30,fontWeight:800,color:'#ffdb77'}}>{date.year}</div>}
    <p>Миру, здоров’я та добробуту!<br/>CEILING DESIGNER PRO · НСК</p>
-   {showMusic&&<div className="nsk-holiday-controls"><button onClick={playMusic}>{playing?'⏸ Пауза':'▶ Музика'}</button><button onClick={toggleMusic}>Вимкнути звук</button></div>}
-   {owner&&settings&&<><p>Спільна вбудована святкова мелодія для всіх акаунтів. Запускається 1 січня.</p><div className="nsk-holiday-controls"><button onClick={previewMusic}>{previewPlaying?'⏹ Зупинити':'▶ Прослухати мелодію'}</button><button onClick={toggleMusic}>{musicOff?'Увімкнути звук':'Вимкнути звук'}</button></div></>}
-   {audioMessage&&(showMusic||settings)&&<p role="status">{audioMessage}</p>}
   </aside>}
  </>
 }
