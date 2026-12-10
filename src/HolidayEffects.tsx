@@ -31,6 +31,18 @@ export default function HolidayEffects({owner=false}:{owner?:boolean}){
  const [playing,setPlaying]=useState(false)
  const [audioMessage,setAudioMessage]=useState('')
  const audioRef=useRef<HTMLAudioElement|null>(null)
+ const previewRef=useRef<{audio:HTMLAudioElement;url:string}|null>(null)
+ const [previewPlaying,setPreviewPlaying]=useState(false)
+ function stopPreview(){const p=previewRef.current;if(p){p.audio.onended=null;p.audio.onerror=null;p.audio.pause();URL.revokeObjectURL(p.url);previewRef.current=null}setPreviewPlaying(false)}
+ useEffect(()=>()=>{const p=previewRef.current;if(p){p.audio.onended=null;p.audio.onerror=null;p.audio.pause();URL.revokeObjectURL(p.url);previewRef.current=null}},[])
+ function previewMusic(){
+  if(previewRef.current){stopPreview();return}
+  const url=URL.createObjectURL(festiveChime()),audio=new Audio(url)
+  audio.volume=.35;previewRef.current={audio,url};audioRef.current?.pause()
+  setPreviewPlaying(true);setAudioMessage('')
+  audio.onended=stopPreview;audio.onerror=()=>{stopPreview();setAudioMessage('Не вдалося відтворити мелодію.')}
+  void audio.play().catch(()=>{if(previewRef.current?.audio===audio){stopPreview();setAudioMessage('Не вдалося запустити звук.')}})
+ }
  const allowMusic=date.music&&!disabled&&!musicOff
  useEffect(()=>{
   if(!allowMusic){setPlaying(false);return}
@@ -68,15 +80,15 @@ export default function HolidayEffects({owner=false}:{owner?:boolean}){
   @media print{.nsk-holiday-snow,.nsk-holiday-greeting,.nsk-holiday-actions{display:none!important}}
   `}</style>
   {!disabled&&<div className="nsk-holiday-snow" aria-hidden="true">{flakes.map((f,i)=><span key={i} className="nsk-holiday-flake" style={{left:f.left+'%',fontSize:f.size,opacity:f.opacity,animationDuration:f.duration+'s',animationDelay:f.delay+'s'}}>❄</span>)}</div>}
-  <div className="nsk-holiday-actions">{owner&&<button className="nsk-holiday-toggle" onClick={()=>setSettings(v=>!v)} aria-label="Налаштування святкової музики">♫ Музика</button>}{date.music&&!disabled&&dismissed===date.key&&<button className="nsk-holiday-toggle" onClick={musicOff?toggleMusic:playMusic}>{musicOff?'♫ Увімкнути':playing?'⏸ Музика':'▶ Музика'}</button>}<button className="nsk-holiday-toggle" onClick={toggle} aria-label={disabled?'Увімкнути святкові ефекти':'Вимкнути святкові ефекти'}>{disabled?'❄ Увімкнути':'❄ Вимкнути'}</button></div>
+  <div className="nsk-holiday-actions">{owner&&<button className="nsk-holiday-toggle" onClick={()=>{if(settings)stopPreview();setSettings(v=>!v)}} aria-label="Налаштування святкової музики">♫ Музика</button>}{date.music&&!disabled&&dismissed===date.key&&<button className="nsk-holiday-toggle" onClick={musicOff?toggleMusic:playMusic}>{musicOff?'♫ Увімкнути':playing?'⏸ Музика':'▶ Музика'}</button>}<button className="nsk-holiday-toggle" onClick={toggle} aria-label={disabled?'Увімкнути святкові ефекти':'Вимкнути святкові ефекти'}>{disabled?'❄ Увімкнути':'❄ Вимкнути'}</button></div>
   {(showGreeting||(owner&&settings))&&<aside className="nsk-holiday-greeting" aria-label="Святкове привітання">
-   <button className="nsk-holiday-close" aria-label="Закрити привітання" onClick={()=>{setDismissed(date.key);setSettings(false)}}>×</button>
+   <button className="nsk-holiday-close" aria-label="Закрити привітання" onClick={()=>{setDismissed(date.key);setSettings(false);stopPreview()}}>×</button>
    <div aria-hidden="true" style={{fontSize:25,letterSpacing:8}}>{date.music?'✨🎄✨':'❄ ⭐ ❄'}</div>
    <h2>{showGreeting?date.greeting:'Святкова музика'}</h2>
    {date.music&&<div style={{fontSize:30,fontWeight:800,color:'#ffdb77'}}>{date.year}</div>}
    <p>Миру, здоров’я та добробуту!<br/>CEILING DESIGNER PRO · НСК</p>
    {showMusic&&<div className="nsk-holiday-controls"><button onClick={playMusic}>{playing?'⏸ Пауза':'▶ Музика'}</button><button onClick={toggleMusic}>Вимкнути звук</button></div>}
-   {owner&&settings&&<><p>Спільна вбудована святкова мелодія для всіх акаунтів. Запускається 1 січня.</p><div className="nsk-holiday-controls"><button onClick={toggleMusic}>{musicOff?'Увімкнути звук':'Вимкнути звук'}</button></div></>}
+   {owner&&settings&&<><p>Спільна вбудована святкова мелодія для всіх акаунтів. Запускається 1 січня.</p><div className="nsk-holiday-controls"><button onClick={previewMusic}>{previewPlaying?'⏹ Зупинити':'▶ Прослухати мелодію'}</button><button onClick={toggleMusic}>{musicOff?'Увімкнути звук':'Вимкнути звук'}</button></div></>}
    {audioMessage&&(showMusic||settings)&&<p role="status">{audioMessage}</p>}
   </aside>}
  </>
