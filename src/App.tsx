@@ -732,6 +732,13 @@ export default function App() {
     if(archived||!room.pricing||room.pricing.cornerMode!=='auto')return room
     return {...room,pricing:applyContourCorners(room.pricing,roomPerimeter(room),roomCornerCount(room))}
   }
+  function renameRoom(room:Room){
+    if(!active)return
+    const name=window.prompt('Нова назва кімнати:',room.name)?.trim()
+    if(!name||name===room.name)return
+    syncProject({...active,rooms:active.rooms.map(r=>r.id===room.id?{...r,name}:r)})
+  }
+
   function updateRoom(roomId: string, patch: Partial<Room>) {
     if (!active) return
     const updated = {
@@ -1710,7 +1717,7 @@ export default function App() {
             <div className="page-heading">
               <div>
                 <div className="eyebrow">КІМНАТА · {active.id}</div>
-                <h1>{activeRoom.name}</h1>
+                <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}><h1>{activeRoom.name}</h1><button className="button secondary" onClick={()=>renameRoom(activeRoom)}>Змінити назву</button></div>
                 <p className="muted">Розміри та креслення стелі</p>
               </div>
             </div>
@@ -2126,11 +2133,11 @@ export default function App() {
               </div>
               <div className="panel">
                 <h2>Кімнати / стелі</h2>
-                {active.rooms.length ? active.rooms.map((r,i)=><button className="room-row room-row-button" key={r.id} onClick={()=>setActiveRoomId(r.id)}>
+                {active.rooms.length ? active.rooms.map((r,i)=><div key={r.id} style={{display:'flex',alignItems:'center',gap:8}}><button className="room-row room-row-button" style={{flex:1,minWidth:0}} onClick={()=>setActiveRoomId(r.id)}>
                   <div className="room-number">{String(i+1).padStart(2,'0')}</div>
                   <div><b>{r.name}</b>{normalizeCutterNote(r.cutterNote)&&<small style={{color:'#ffcf52'}}>Є примітка для закрійника</small>}<small>{r.shape === 'rectangle' && r.length && r.width ? `${formatNumber(r.length*r.width)} м²` : r.shape === 'polygon' ? 'Складна форма' : 'Розміри ще не внесені'}</small></div>
                   <ChevronRight size={18}/>
-                </button>) : <p className="muted">Кімнати ще не додані.</p>}
+                </button><button className="button secondary" style={{flexShrink:0,padding:'8px 10px'}} aria-label={'Перейменувати '+r.name} title="Змінити назву" onClick={()=>renameRoom(r)}>✎</button></div>) : <p className="muted">Кімнати ще не додані.</p>}
                 <button className="button secondary full" onClick={addRoomToActiveProject}><Plus size={16}/> Додати кімнату</button>
               </div>
             </div>
