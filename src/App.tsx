@@ -560,6 +560,28 @@ export default function App() {
     syncProject({...p,finalPayment,finalParts:reviseDeposit(info.final,p.finalParts,finalPayment,kyivDay(new Date().toISOString())!)})
   }
 
+  const [correctingPayment,setCorrectingPayment]=useState(false)
+  async function correctFinalPayment(p:Project){
+    if(!p.completedAt||correctingPayment)return
+    if(cloud.session&&(cloud.busy||cloud.conflict||cloud.status!=='Синхронізовано')){alert('Спочатку синхронізуй програму.');return}
+    const old=projectPayment(p).final
+    const raw=window.prompt('Фактично отримана остаточна оплата (без завдатку), грн:',String(old))
+    if(raw===null)return
+    const normalized=raw.trim().replace(',','.')
+    const amount=Number(normalized)
+    if(!/^\d+(\.\d{1,2})?$/.test(normalized)||!Number.isFinite(amount)||amount<=0||amount>9999999999.99){alert('Введи додатну суму в гривнях, максимум 2 знаки після коми.');return}
+    if(amount===old||!confirm('Виправити остаточну оплату з '+money(old)+' на '+money(amount)+'? Завдаток не зміниться.'))return
+    if(p.workerReceiptId){
+      if(!cloud.session||!networkOnline){alert('Для коригування грошей монтажника потрібен інтернет та вхід адміністратора.');return}
+      setCorrectingPayment(true)
+      try{const r=await supabase.rpc('ceiling_correct_worker_payment',{p_project_id:p.id,p_expected_final:old,p_final:amount});if(r.error)throw r.error;await cloud.sync();alert('Оплату монтажника виправлено. Перевір синхронізацію та кошторис.')}
+      catch(e){alert('Не вдалося виправити оплату: '+(e&&typeof e==='object'&&'message' in e?String(e.message):String(e)))}
+      finally{setCorrectingPayment(false)}
+    }else{
+      const next={...p,finalPayment:amount,finalParts:reviseDeposit(old,p.finalParts,amount,kyivDay(new Date().toISOString())!)}
+      setProjects(prev=>prev.map(x=>x.id===p.id?next:x));setActive(prev=>prev?.id===p.id?next:prev);setEstimateProject(prev=>prev?.id===p.id?next:prev)
+    }
+  }
   function resetForm() {
     setClient('')
     setPhone('')
@@ -1636,6 +1658,7 @@ export default function App() {
                   </label>
                   <div className="info-row" style={{ fontSize: 18 }}><b>Залишок до оплати</b><b style={{ color: '#ffc247' }}>{money(payment(base,estimateProject).balance)}</b></div>
                   {payment(base,estimateProject).final>0 && <div className="info-row"><span>Остаточна оплата</span><b>{money(payment(base,estimateProject).final)}</b></div>}
+                  {estimateProject.completedAt&&payment(base,estimateProject).final>0&&<button className="button secondary" disabled={correctingPayment||cloud.busy||!!cloud.conflict} onClick={()=>void correctFinalPayment(estimateProject)}>Виправити отриману суму</button>}
                   {deposit+payment(base,estimateProject).final > payable && <p style={{color:'#ffc247'}}>Переплата: {money(deposit+payment(base,estimateProject).final-payable)}. Фактично отримано: {money(deposit+payment(base,estimateProject).final)}.</p>}
                   {!!(estimateProject.archivedAt||estimateProject.completedAt)&&<div style={{marginTop:12,padding:12,border:'1px solid #647586',borderRadius:10}}><b>Коригування архівного кошторису</b><p className="muted">Змінює тільки знижку та підсумок кошторису. Завдаток, остаточна оплата, дата завершення й записи монтажників залишаються.</p><button className="button primary full" disabled={deposit+payment(base,estimateProject).final<=0||deposit+payment(base,estimateProject).final>Math.round(base)} onClick={()=>matchEstimateToPayment(base)}>Прирівняти кошторис до отриманої суми · {money(deposit+payment(base,estimateProject).final)}</button>{deposit+payment(base,estimateProject).final>Math.round(base)&&<p className="muted">Отримано більше, ніж коштують усі позиції без знижки. Для зміни підсумку перевір ціни або кількість у кімнатах.</p>}</div>}
                   <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap', marginTop: 14 }}>
@@ -2086,7 +2109,7 @@ export default function App() {
             {cloud.session && <JobPhotos key={`photos-${active.id}`} owner={cloud.session.user.id} project={active.id} admin/>}
             {active.completedAt && <div className="panel" style={{marginBottom:18}}>
               <h2>Оплата виконаного об’єкта</h2>
-              {(()=>{const info=projectPayment(active);return <><div className="info-row"><span>Статус оплати</span><b style={{color:info.paid?'#60c692':'#ffc247'}}>{info.paid?'Оплачено':'Не оплачено'}</b></div><div className="info-row"><span>Вартість замовлення</span><b>{money(info.total)}</b></div><div className="info-row"><span>Завдаток</span><b>{money(info.deposit)}</b></div>{info.final>0&&<div className="info-row"><span>Остаточна оплата</span><b>{money(info.final)}</b></div>}<div className="info-row"><span>Залишок до оплати</span><b>{money(info.balance)}</b></div><div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:12}}><button className="button primary" disabled={info.paid||info.total<=0} onClick={()=>markPayment(active,true)}>Оплачено</button><button className="button secondary" disabled={!info.final||!!active.workerReceiptId} onClick={()=>markPayment(active,false)}>Скасувати остаточну оплату</button></div>{info.total<=0&&<p className="muted">Спочатку сформуй кошторис.</p>}</>})()}
+              {(()=>{const info=projectPayment(active);return <><div className="info-row"><span>Статус оплати</span><b style={{color:info.paid?'#60c692':'#ffc247'}}>{info.paid?'Оплачено':'Не оплачено'}</b></div><div className="info-row"><span>Вартість замовлення</span><b>{money(info.total)}</b></div><div className="info-row"><span>Завдаток</span><b>{money(info.deposit)}</b></div>{info.final>0&&<div className="info-row"><span>Остаточна оплата</span><b>{money(info.final)}</b></div>}<div className="info-row"><span>Залишок до оплати</span><b>{money(info.balance)}</b></div><div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:12}}><button className="button primary" disabled={info.paid||info.total<=0} onClick={()=>markPayment(active,true)}>Оплачено</button><button className="button secondary" disabled={!info.final||!!active.workerReceiptId} onClick={()=>markPayment(active,false)}>Скасувати остаточну оплату</button><button className="button secondary" disabled={!info.final||correctingPayment||cloud.busy||!!cloud.conflict} onClick={()=>void correctFinalPayment(active)}>Виправити отриману суму</button></div>{info.total<=0&&<p className="muted">Спочатку сформуй кошторис.</p>}</>})()}
             </div>}
             {financeProjectId===active.id&&(()=>{const info=projectPayment(active),costs=projectCostNeeds(active);return <ObjectFinance key={active.id} transportBase={warehouseData.transport} lat={active.locationLat} lng={active.locationLng} actual={actualMaterialCost(warehouseFromCatalog(catalog),active.id)} {...costs} rules={consumableRules} catalog={availableCatalog} revenue={info.total} received={info.deposit+info.final} balance={info.balance} value={active.objectCosts||{}} onChange={objectCosts=>syncProject({...active,objectCosts})}/>})()}
             <div className="detail-grid">
