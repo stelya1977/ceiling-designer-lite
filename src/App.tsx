@@ -361,6 +361,8 @@ export default function App() {
   const [query, setQuery] = useState('')
   const [projectView, setProjectView] = useState<'active'|'archive'|'calendar'>('active')
   const [archiveFilter, setArchiveFilter] = useState<'all'|'paid'|'unpaid'>('all')
+  type ProjectSort = 'date-desc'|'date-asc'|'name-asc'|'name-desc'|'amount-desc'|'amount-asc'
+  const [projectSorts,setProjectSorts]=useState<Record<'active'|'archive'|'calendar',ProjectSort>>({active:'date-desc',archive:'date-desc',calendar:'date-desc'})
   const [calendarMonth, setCalendarMonth] = useState(localDate().slice(0,7))
   const [calendarDate, setCalendarDate] = useState(localDate())
   const [calendarScope, setCalendarScope] = useState<'day'|'month'|'year'>('month')
@@ -517,7 +519,15 @@ export default function App() {
   const archivedProjects = projects.filter(p=>!!p.archivedAt)
   const calendarKey = calendarScope==='year'?calendarYear:calendarScope==='month'?calendarMonth:calendarDate
   const selectedProjects = projectView==='active'?liveProjects:projectView==='archive'?archivedProjects.filter(p=>archiveFilter==='all'||(!!p.completedAt&&(archiveFilter==='paid'?projectPayment(p).paid:!projectPayment(p).paid))):projects.filter(p=>matchesDate(p,calendarScope,calendarKey)&&(calendarFilter==='all'||(calendarFilter==='archive'?!!p.archivedAt:!p.archivedAt)))
-  const filtered = selectedProjects.filter(p=>`${p.client} ${p.phone} ${p.address} ${p.city || ''} ${p.id}`.toLowerCase().includes(query.toLowerCase()))
+  const sortMode=projectSorts[projectView]
+  const listDate=(p:Project)=>projectView==='archive'?(kyivDay(p.completedAt||p.archivedAt)||projectDate(p)):projectDate(p)
+  const matchingProjects=selectedProjects.filter(p=>`${p.client} ${p.phone} ${p.address} ${p.city || ''} ${p.id}`.toLowerCase().includes(query.toLowerCase()))
+  const sortAmounts=sortMode.startsWith('amount')?new Map(matchingProjects.map(p=>[p.id,projectPayment(p).total])):null
+  const filtered=matchingProjects.slice().sort((a,b)=>{
+    const direction=sortMode.endsWith('asc')?1:-1
+    const primary=sortMode.startsWith('name')?projectObjectName(a).localeCompare(projectObjectName(b),'uk-UA',{numeric:true,sensitivity:'base'}):sortAmounts?(sortAmounts.get(a.id)??0)-(sortAmounts.get(b.id)??0):listDate(a).localeCompare(listDate(b))
+    return direction*primary||(projectView==='archive'?(b.completedAt||b.archivedAt||'').localeCompare(a.completedAt||a.archivedAt||''):0)||b.created.localeCompare(a.created)||a.id.localeCompare(b.id)
+  })
   const unpaidProjects = archivedProjects.filter(p=>p.completedAt&&!projectPayment(p).paid)
   const debts = unpaidProjects.reduce((sum,p)=>sum+projectPayment(p).balance,0)
   function navigateProjects(view:'active'|'archive'|'calendar') {
@@ -2181,11 +2191,12 @@ export default function App() {
               <div style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginTop:12}}><button className="button secondary" onClick={()=>{const d=localDate();setCalendarDate(d);setCalendarMonth(d.slice(0,7));setCalendarYear(d.slice(0,4));setCalendarScope('day')}}>Сьогодні</button><select aria-label="Об’єкти в календарі" value={calendarFilter} onChange={e=>setCalendarFilter(e.target.value as typeof calendarFilter)}><option value="all">Усі об’єкти</option><option value="active">Активні</option><option value="archive">Архівні</option></select></div>
             </div>}
             <div className="list-toolbar"><h2>{projectView==='calendar'?(calendarScope==='day'?formatMeasurementDate(calendarDate):calendarScope==='month'?calendarMonth:calendarYear):projectView==='archive'?'Архів':'Активні об’єкти'}</h2><div className="search"><Search size={17}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Пошук за містом, клієнтом, телефоном або ID"/></div></div>
+            <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',marginBottom:12}}><label style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>Сортування<select aria-label="Сортування об’єктів" value={sortMode} onChange={e=>{const value=e.target.value as ProjectSort;setProjectSorts(prev=>({...prev,[projectView]:value}))}}><option value="date-desc">{projectView==='archive'?'За завершенням: найновіші':'За заміром: найновіші'}</option><option value="date-asc">{projectView==='archive'?'За завершенням: найстаріші':'За заміром: найстаріші'}</option><option value="name-asc">За назвою: А–Я</option><option value="name-desc">За назвою: Я–А</option><option value="amount-desc">За сумою: від більшої</option><option value="amount-asc">За сумою: від меншої</option></select></label></div>
             <div className="project-list">
               {filtered.length ? filtered.map(p=><button className="project-card" key={p.id} onClick={()=>{setFinanceProjectId(null);setActive(p)}}>
                 <div className="project-icon"><House size={21}/></div>
                 <div className="project-main"><b>{projectObjectName(p)}</b>{p.client && p.client!==projectObjectName(p) && <span>Замовник: {p.client}</span>}<span>{p.address || 'Адресу не вказано'} · {p.rooms.length} кімн.</span><small>{p.phone || p.id}</small></div>
-                <div className="project-meta"><span className="pill">{p.completedAt?(projectPayment(p).paid?'Оплачено':'Не оплачено'):p.status}</span>{p.archivedAt&&<small>Архів</small>}{p.completedAt&&projectPayment(p).balance>0&&<small>{money(projectPayment(p).balance)}</small>}<small>{formatMeasurementDate(projectDate(p))}</small></div>
+                <div className="project-meta"><span className="pill">{p.completedAt?(projectPayment(p).paid?'Оплачено':'Не оплачено'):p.status}</span>{p.archivedAt&&<small>Архів</small>}{p.completedAt&&projectPayment(p).balance>0&&<small>{money(projectPayment(p).balance)}</small>}{sortAmounts&&<small>{money(sortAmounts.get(p.id)??0)}</small>}<small>{projectView==='archive'?(p.completedAt?'Завершено: ':p.archivedAt?'В архіві з: ':'Замір: '):'Замір: '}{formatMeasurementDate(listDate(p))}</small></div>
                 <ChevronRight className="project-chevron" size={19}/>
               </button>) : <div className="empty"><div className="empty-icon"><House size={25}/></div><b>Нічого не знайдено</b><span>За вибраними умовами об’єктів немає.</span></div>}
             </div>
