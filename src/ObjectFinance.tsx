@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {loadSingleObjectWages} from './objectWages'
 import type {PayrollEstimate} from './payrollMath'
 import Transport from './TransportView'
@@ -14,14 +14,26 @@ export default function ObjectFinance({owner,projectId,client,completedAt,estima
  const signature=costSignature(needs),snapshot=value.snapshot,stale=!!snapshot&&normalizeCostSignature(snapshot.signature)!==normalizeCostSignature(signature)
  const {current,lines,hasFabric,awaitingFabric}=projectMaterialLines(needs,catalog,rules,value)
  const [wages,setWages]=useState<Awaited<ReturnType<typeof loadSingleObjectWages>>>(null),[loading,setLoading]=useState(false),[error,setError]=useState(''),[revision,setRevision]=useState(0)
- useEffect(()=>{let alive=true;setWages(null);setError('');if(!owner||!completedAt||syncStatus!=='Синхронізовано'){setLoading(false);return}setLoading(true);loadSingleObjectWages(owner,{id:projectId,client,completedAt},estimate).then(w=>{if(alive)setWages(w)}).catch(e=>{if(alive)setError(e?.message||String(e))}).finally(()=>{if(alive)setLoading(false)});return()=>{alive=false}},[owner,projectId,completedAt,syncStatus,revision])
+ const latestEstimate=useRef(estimate);latestEstimate.current=estimate
+ useEffect(()=>{
+  let alive=true,running=false
+  if(!owner||!completedAt){setWages(null);setLoading(false);return}
+  const refresh=(foreground=false)=>{
+   if(!alive||running||(!foreground&&(document.hidden||!navigator.onLine)))return
+   running=true;if(foreground)setLoading(true)
+   void loadSingleObjectWages(owner,{id:projectId,client,completedAt},latestEstimate.current).then(w=>{if(alive){setWages(prev=>JSON.stringify(prev)===JSON.stringify(w)?prev:w);setError('')}}).catch(e=>{if(alive)setError(e?.message||String(e))}).finally(()=>{running=false;if(alive)setLoading(false)})
+  }
+  refresh(true)
+  const timer=window.setInterval(()=>refresh(),60000)
+  return()=>{alive=false;window.clearInterval(timer)}
+ },[owner,projectId,completedAt,client,revenue,revision])
  const labor=wages?.complete?wages.total/100:null,extra=value.extra==null||String(value.extra).trim()===''?0:priceValue(value.extra),fuel=transportTotal(value.transport)
  const summary=summarizeCosts(lines,revenue,labor,extra,!stale&&!warnings.length)
  const direct=summary.profit!==null&&fuel!==null?Math.round((summary.known+labor!+extra!+fuel.cents/100)*100)/100:null
  const profit=direct===null?null:Math.round((revenue-direct)*100)/100
  const closeSignature=direct===null?null:financialCloseSignature(revenue,received,lines,labor!,extra!,fuel!.cents/100)
  const closed=!!value.financialClose&&value.financialClose.signature===closeSignature
- const canClose=!!completedAt&&balance===0&&closeSignature!==null&&syncStatus==='Синхронізовано'&&!loading
+ const canClose=!!completedAt&&balance===0&&closeSignature!==null&&syncStatus==='Синхронізовано'&&!loading&&!error
  function closeFinance(){if(!canClose||!closeSignature||!confirm('Зафіксувати фінансовий підсумок об’єкта? Це не підтверджує виплату зарплати.'))return;const at=new Date().toISOString();onChange({...value,snapshot:snapshot||{at,signature,lines:current},financialClose:{at,signature:closeSignature}})}
  const canFreeze=needs.length>0&&!warnings.length&&current.every(r=>r.amount!==null)
  const line=(label:string,v:string)=><div className="info-row"><span>{label}</span><b>{v}</b></div>
@@ -40,10 +52,10 @@ export default function ObjectFinance({owner,projectId,client,completedAt,estima
  <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'12px 0'}}><button className="button secondary" disabled={!canFreeze} onClick={()=>{if(snapshot&&!confirm('Замінити зафіксовані ціни поточними цінами каталогу?'))return;onChange({...value,snapshot:{at:new Date().toISOString(),signature,lines:current}})}}>{snapshot?'Перефіксувати з каталогу':'Зафіксувати собівартість'}</button></div>
  {snapshot&&!canFreeze&&<p className="muted">Для нової фіксації потрібні всі актуальні ціни та коректні розміри.</p>}
  {line(summary.complete?'Собівартість матеріалів':'Відомі витрати на матеріали',money(summary.known))}{line('Залишок після матеріалів',summary.margin===null?'Не визначено':money(summary.margin))}
- <h3>Зарплата монтажників</h3>{loading?<p>Розрахунок зарплати…</p>:!completedAt?<p className="muted">Нарахування після завершення монтажу.</p>:<>
+ <h3>Зарплата монтажників</h3>{loading&&!wages?<p>Розрахунок зарплати…</p>:!completedAt?<p className="muted">Нарахування після завершення монтажу.</p>:<>
  {line('Нараховано',labor===null?'Не визначено':money(labor))}
  {wages&&<>{line('Виплачено за об’єктом',money(wages.paid/100))}{line('Ще до виплати',labor===null?'Не визначено':money(Math.max(0,wages.total-wages.paid)/100))}<details><summary>По працівниках</summary>{wages.rows.map(w=><div key={w.payment_id+':'+w.project_id} className="info-row"><span>{w.worker_name} · {w.payment_id.startsWith('accrued:')?'Нараховано':'Виплачено'}</span><b>{money((w.cents??0)/100)}</b></div>)}</details></>}
- {labor===null&&<p className="muted">{error||'Перевір синхронізацію, відмітки участі, тарифи та розподіл старих виплат.'}</p>}<button className="button secondary" disabled={loading||syncStatus!=='Синхронізовано'} onClick={()=>setRevision(v=>v+1)}>Оновити нарахування</button></>}
+ {error&&wages&&<p role="alert">Не вдалося оновити нарахування: {error}. Показано останні дані.</p>}{labor===null&&<p className="muted">{error||'Перевір синхронізацію, відмітки участі, тарифи та розподіл старих виплат.'}</p>}<button className="button secondary" disabled={loading||syncStatus!=='Синхронізовано'} onClick={()=>setRevision(v=>v+1)}>Оновити нарахування</button></>}
  {priceValue(value.wages)!==null&&<p className="muted">Старий ручний запис ЗП: {money(priceValue(value.wages)!)} (довідково, не віднімається повторно).</p>}
  <label style={{display:'grid',gap:6,margin:'12px 0'}}>Додаткові витрати, грн (вручну)<NumericInput value={value.extra} onChange={extra=>onChange({...value,extra})} placeholder="0" commitOnBlur/></label>
  <p className="muted">Порожні додаткові витрати = 0. Зарплата розраховується автоматично; фактична виплата не віднімається вдруге.</p>
