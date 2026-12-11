@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createClient, type Session } from '@supabase/supabase-js'
+import {canProbeQuietly,unchangedRevision} from './cloudSyncCheck'
 
 // The publishable key is intended for browser use. Row-level security is required.
 export const supabase = createClient(
@@ -35,6 +36,7 @@ export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<
   const [session, setSession] = useState<Session | null>(null)
   const [ready, setReady] = useState(false)
   const [status, setStatus] = useState('Локальний режим')
+  const statusRef = useRef(status); statusRef.current = status
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState<Conflict | null>(null)
   const [busy, setBusy] = useState(false)
@@ -47,6 +49,7 @@ export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<
   const meta = useRef<Meta | null>(readMeta())
   const pendingConflict = useRef<Conflict | null>(null)
   const running = useRef(false)
+  const probing = useRef(false)
   const generation = useRef(0)
 
   useEffect(() => {
@@ -159,21 +162,49 @@ export function useCloud<P, C>(workspace: Workspace<P, C>, apply: (w: Workspace<
     } finally { running.current = false; setBusy(false) }
   }, [])
 
+  // A routine check is read-only. It must not toggle busy/status or reload data
+  // when the server still has the same revision. Actual changes use the existing
+  // full synchronization path, including conflict checks and optimistic writes.
+  const check = useCallback(async () => {
+    const uid = owner.current, epoch = generation.current
+    if (!uid || running.current || probing.current || pendingConflict.current) return
+    const baseline = meta.current
+    if (!navigator.onLine || !baseline || !canProbeQuietly(statusRef.current,uid,baseline,fingerprint(current.current))) {
+      await sync(); return
+    }
+    probing.current = true
+    let needsSync = false
+    try {
+      const [access, result] = await Promise.all([
+        supabase.from('ceiling_admins').select('user_id').eq('user_id',uid).maybeSingle(),
+        supabase.from('ceiling_workspace').select('revision').eq('user_id',uid).maybeSingle()
+      ])
+      if (owner.current !== uid || generation.current !== epoch) return
+      if (running.current || pendingConflict.current || meta.current !== baseline) return
+      needsSync = !navigator.onLine || !!access.error || !access.data || !!result.error ||
+        !unchangedRevision(result.data?.revision,baseline.revision) ||
+        !canProbeQuietly(statusRef.current,uid,baseline,fingerprint(current.current))
+    } catch {
+      needsSync = owner.current === uid && generation.current === epoch
+    } finally { probing.current = false }
+    if (needsSync && owner.current === uid && generation.current === epoch) await sync()
+  }, [sync])
+
   const uid = session?.user.id
   useEffect(() => {
     if (!uid) return
     void sync()
-    const tick = window.setInterval(() => { void sync() }, 15000)
-    const wake = () => { void sync() }
+    const tick = window.setInterval(() => { void check() }, 15000)
+    const wake = () => { void check() }
     const offline = () => setStatus('Офлайн · зміни залишаються на пристрої')
     window.addEventListener('online', wake); window.addEventListener('focus', wake); window.addEventListener('offline', offline)
     return () => { window.clearInterval(tick); window.removeEventListener('online', wake); window.removeEventListener('focus', wake); window.removeEventListener('offline', offline) }
-  }, [uid, sync])
+  }, [uid, sync, check])
   useEffect(() => {
     if (!uid) return
-    const timer = window.setTimeout(() => { void sync() }, 900)
+    const timer = window.setTimeout(() => { void check() }, 900)
     return () => window.clearTimeout(timer)
-  }, [workspace.projects, workspace.catalog, uid, sync])
+  }, [workspace.projects, workspace.catalog, uid, check])
 
   async function login(email: string, password: string) {
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password })
