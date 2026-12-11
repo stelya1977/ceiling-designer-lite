@@ -24,3 +24,15 @@ assert.equal(get(rule('metre','2',['fn27'])),6.4)
 assert.equal(get({...rule('point','4',['fn27','item:fn27']),applications:[{target:'fn27',method:'point',rate:'4'},{target:'item:fn27',method:'point',rate:'3'}]}),6)
 assert.equal(c.applicationPieces({...fn,stockLength:''},3.2),1)
 console.log('Custom fabric and per-piece consumables passed')
+
+const historicalNeeds=[{roomId:'r',room:'Ванна',itemId:'screw',label:'Шуруп',quantity:100,unit:'шт.',priceUnit:'шт.',field:'purchasePrice',consumable:true},{roomId:'r',room:'Ванна',itemId:'bracket',label:'Кутник',quantity:5,unit:'шт.',priceUnit:'шт.',field:'purchasePrice',consumable:true}]
+const historicalRules=[{...rule('point','1',[]),id:'screw',price:'1.50'},{...rule('point','1',[]),id:'bracket',price:''}]
+const snap=o.captureCompletedCosts(historicalNeeds,cat,historicalRules,{},'2026-12-11T00:00:00Z','completion')
+assert.equal(snap.lines[0].amount,150);assert.equal(snap.lines[1].amount,null)
+const raisedRules=historicalRules.map(r=>({...r,price:r.id==='screw'?'2':'10'}))
+const after=o.projectMaterialLines(historicalNeeds,cat,raisedRules,{snapshot:snap})
+assert.equal(after.lines[0].amount,150);assert.equal(after.lines[1].amount,null);assert.equal(after.current[0].amount,200)
+const filled=o.updateCapturedCosts(snap,after.current,o.costSignature(historicalNeeds),'2026-12-12T00:00:00Z')
+assert.equal(filled.lines[0].amount,150);assert.equal(filled.lines[1].amount,50);assert.equal(filled.at,snap.at)
+assert.equal(o.captureCompletedCosts(historicalNeeds,cat,raisedRules,{snapshot:snap},'2026-12-12T00:00:00Z','backfill'),null)
+console.log('Historical purchase cost capture and missing price correction passed')
