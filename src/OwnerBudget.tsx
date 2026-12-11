@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {supabase} from './cloud'
+import OwnerCash,{type OwnerCashProps} from './OwnerCash'
 import {kyivDay} from './financeMath'
 import {accrue, ownerTotals, nextPeriodStart, periodQuote, recordAdvance, settlePeriod, type BudgetState, type BudgetProject} from './ownerBudgetMath'
 
@@ -8,7 +9,7 @@ const today=()=>kyivDay(new Date().toISOString())!
 const money=(c:number)=>(c/100).toLocaleString('uk-UA',{minimumFractionDigits:2,maximumFractionDigits:2})+' грн'
 const err=(e:unknown)=>e&&typeof e==='object'&&'message' in e?String(e.message):String(e)
 
-export default function OwnerBudget({owner,projects,synced}:{owner:string;projects:BudgetProject[];synced:boolean}){
+export default function OwnerBudget({owner,projects,synced,cashInputs}:{owner:string;projects:BudgetProject[];synced:boolean;cashInputs:OwnerCashProps}){
  const [row,setRow]=useState<Row|null|undefined>(undefined),[error,setError]=useState(''),[busy,setBusy]=useState(false),[rate,setRate]=useState('20'),[start,setStart]=useState(today),[end,setEnd]=useState(today),[amount,setAmount]=useState(''),[notice,setNotice]=useState('')
  const locked=useRef(false),mounted=useRef(false)
  useEffect(()=>{mounted.current=true;void load();return()=>{mounted.current=false}},[owner])
@@ -78,5 +79,6 @@ export default function OwnerBudget({owner,projects,synced}:{owner:string;projec
    {state.withdrawals.filter(w=>w.kind!=='settlement').slice().reverse().map(w=><div className="info-row" key={w.id}><span>{w.day} · {w.kind==='advance'?'Аванс':'Попередня виплата'}</span><b>{money(w.cents)}</b></div>)}
    </>}
   </div>
+  {state&&<OwnerCash owner={owner} state={state} inputs={cashInputs} synced={synced}/>}
  </section>
 }

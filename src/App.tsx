@@ -1597,7 +1597,7 @@ export default function App() {
           </div>
         </div>}
 
-        {ownerPage ? (cloud.session ? (ownerPage==='ownerBudget' ? <OwnerBudget key={cloud.session.user.id} owner={cloud.session.user.id} synced={networkOnline&&!cloud.busy&&!cloud.conflict&&cloud.status==='Синхронізовано'} projects={projects.map(p=>{
+        {ownerPage ? (cloud.session ? (ownerPage==='ownerBudget' ? <OwnerBudget key={cloud.session.user.id} owner={cloud.session.user.id} cashInputs={{projects:projects.map(p=>({...p,...projectPayment(p)})),costs:Object.fromEntries(projects.map(p=>{const {needs,warnings}=projectCostNeeds(p);return [p.id,projectBusinessCost(needs,warnings,p.objectCosts||{},availableCatalog,consumableRules,{entries:[]},p.id)]}))}} synced={networkOnline&&!cloud.busy&&!cloud.conflict&&cloud.status==='Синхронізовано'} projects={projects.map(p=>{
  const info=projectPayment(p),done=kyivDay(p.completedAt)||'',parts=[...(p.depositParts||[]),...(p.finalParts||[])],dated=parts.filter(v=>v.cents>0&&v.day).map(v=>v.day!).sort(),last=dated[dated.length-1]||'',day=done&&last>done?last:done
  const known=parts.filter(v=>v.day).reduce((n,v)=>n+v.cents,0)
  return {id:p.id,client:p.client,eligible:!!done&&info.paid,day,estimatedDay:known<Math.round((info.deposit+info.final)*100),baseCents:Math.round(info.total*100)}
