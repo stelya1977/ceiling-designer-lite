@@ -7,3 +7,24 @@ const paid=recordWithdrawal(s,1000000,'2026-12-12','p1');a.equal(ownerTotals(pai
 const later=accrue({...paid,rates:[...paid.rates,{day:'2026-12-14',percent:25}]},[{...p,baseCents:10000000},{...p,id:'next',day:'2026-12-14',baseCents:4000000}]);
 a.equal(later.accruals[0].cents,1920000);a.equal(later.accruals[1].cents,1000000);const t=ownerTotals(later,'2026-12-14','2026-12-14');a.equal(t.balance,1920000);a.equal(t.weekAccrued,1000000);a.equal(t.weekPaid,0);a.equal(t.monthPaid,1000000);
 console.log('Owner budget: eligible projects, frozen rates, unique accrual, partial withdrawals and carryover passed');
+const {nextPeriodStart,periodQuote,recordAdvance,settlePeriod,outstandingAdvance}=mod.exports;
+const two=accrue(initial,[p,{...p,id:'later',day:'2026-12-15',baseCents:9000000}]);
+const first=settlePeriod(two,'2026-12-10','2026-12-10','s1');
+a.equal(first.settlements[0].cash,1920000);a.equal(nextPeriodStart(first),'2026-12-11');
+a.throws(()=>settlePeriod(first,'2026-12-10','2026-12-15','dup'));
+const adv=recordAdvance(first,500000,'2026-12-12','a1');
+a.equal(recordAdvance(adv,500000,'2026-12-12','a1'),adv);
+a.equal(periodQuote(adv,'2026-12-15').cash,1300000);
+const second=settlePeriod(adv,'2026-12-15','2026-12-15','s2');
+a.equal(outstandingAdvance(second),0);a.equal(nextPeriodStart(second),'2026-12-16');a.equal(ownerTotals(second,'2026-12-01','2026-12-15').paid,3720000);
+const big=recordAdvance(initial,2500000,'2026-12-09','big');
+const closed=settlePeriod(accrue(big,[p]),'2026-12-10','2026-12-10','zero');
+a.equal(closed.settlements[0].cash,0);a.equal(outstandingAdvance(closed),580000);a.equal(closed.withdrawals.length,1);
+a.throws(()=>settlePeriod(big,'2026-12-10','2026-12-10','empty'));
+a.throws(()=>settlePeriod(two,'2026-12-15','2026-12-10','future'));
+a.throws(()=>recordAdvance(initial,0,'2026-12-10','bad'));
+a.equal(periodQuote(paid,'2026-12-10').cash,920000); // old withdrawals remain credited
+const late=accrue(second,[{...p,id:'late',day:'2026-12-09'}]);
+a.equal(periodQuote(late,'2026-12-16').rows[0].id,'late');
+a.equal(settlePeriod(second,'2026-12-15','2026-12-15','s2'),second);
+console.log('Owner budget: date ranges, advances, carryover, legacy credit and late accruals passed');
