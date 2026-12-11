@@ -6,7 +6,7 @@ export type Completion={project_id:string;completed_at:string|null}
 export type Payroll={id:string;worker_id?:string;worker_name:string;amount:number;paid_on:string;period_start?:string;period_end?:string}
 export type WageAllocation={payment_id:string;project_id:string;day:string;cents:number|null;client:string;worker_name:string}
 export type WagePending={project_id:string;day:string;client:string}
-export type WageData={allocations:WageAllocation[];pending:WagePending[]}
+export type WageData={allocations:WageAllocation[];pending:WagePending[];accrued?:WageAllocation[];accrualMissing?:WagePending[]}
 export const cents=(x:unknown)=>{const n=Number(String(x??'').replace(',','.'));return Number.isFinite(n)&&n>0?Math.round(n*100):0}
 export function dayValid(s:unknown):s is string {if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;const d=new Date(s+'T12:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s}
 export function kyivDay(s?:string):string|null {if(!s)return null;if(dayValid(s))return s;const d=new Date(s);if(!Number.isFinite(d.getTime()))return null;const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Kyiv',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);const get=(k:string)=>parts.find(x=>x.type===k)?.value;return `${get('year')}-${get('month')}-${get('day')}`}
@@ -22,8 +22,10 @@ export function wagesForPeriod(payroll:Payroll[],data:WageData,from:string,to?:s
   const first=p.period_start||p.paid_on,last=p.period_end||p.paid_on;const periodEnd=to||(from.length===7?from+'-31':from.length===4?from+'-12-31':from),periodStart=from.length===7?from+'-01':from.length===4?from+'-01-01':from;
   if(a.some(r=>matches(r.day))||first<=periodEnd&&last>=periodStart)unallocated.push(p)
  }
- const pending=data.pending.filter(r=>matches(r.day))
- return {rows,pending,unallocated,total:rows.reduce((n,r)=>n+r.cents!,0),paid:payroll.filter(p=>matches(p.paid_on)).reduce((n,p)=>n+cents(p.amount),0)}
+ const pending=(data.accrualMissing??data.pending).filter(r=>matches(r.day))
+ const accrued=(data.accrued||[]).filter(r=>matches(r.day))
+ const costRows=[...rows,...accrued],costTotal=costRows.reduce((n,r)=>n+(r.cents??0),0)
+ return {rows,pending,accrued,costRows,costTotal,unallocated,total:rows.reduce((n,r)=>n+r.cents!,0),paid:payroll.filter(p=>matches(p.paid_on)).reduce((n,p)=>n+cents(p.amount),0)}
 }
 export function financeSummary(projects:FinanceProject[],receipts:Receipt[],jobs:Completion[],payroll:Payroll[],month:string,end?:string,wageData:WageData={allocations:[],pending:[]}){
  const matches=(day:string|null|undefined)=>!!day&&(end?dayValid(day)&&day>=month&&day<=end:day.startsWith(month))
