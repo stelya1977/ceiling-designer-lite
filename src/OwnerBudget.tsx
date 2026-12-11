@@ -26,7 +26,7 @@ export default function OwnerBudget({owner,projects,synced}:{owner:string;projec
    const revision=(expected?.revision||0)+1
    const r=expected?await supabase.from('ceiling_owner_budget').update({revision,state:next}).eq('owner_id',owner).eq('revision',expected.revision).select('revision,state').maybeSingle():await supabase.from('ceiling_owner_budget').insert({owner_id:owner,revision,state:next}).select('revision,state').single()
    if(r.error)throw r.error;if(!r.data)throw new Error('Дані змінилися на іншому пристрої. Натисни «Оновити» та перевір залишок.')
-   if(mounted.current){setRow(r.data as Row);setNotice(success);setAmount('')}
+   if(mounted.current){setRow(r.data as Row);setNotice(success);setAmount('');setEnd(v=>v<nextPeriodStart(next)?(nextPeriodStart(next)<=today()?today():''):v)}
   }catch(e){if(mounted.current)setError(err(e))}
   finally{locked.current=false;if(mounted.current)setBusy(false)}
  }
@@ -43,14 +43,14 @@ export default function OwnerBudget({owner,projects,synced}:{owner:string;projec
   <div className="page-heading"><div><div className="eyebrow">ОСОБИСТИЙ БЮДЖЕТ ВЛАСНИКА</div><h1>Моя зарплата</h1><p className="muted">Внутрішній ліміт особистих витрат. Не змінює прибуток об’єктів, собівартість, зарплату працівників чи податковий облік.</p></div></div>
   <div className="panel form-panel">
    <button className="button secondary" disabled={busy} onClick={()=>void load()}>Оновити</button>
-   {!synced&&<p role="alert">Потрібна синхронізація об’єктів перед нарахуванням або виплатою.</p>}
+   <p role="status" className="muted" style={{minHeight:'1.5em',visibility:synced?'hidden':'visible'}}>Очікування синхронізації об’єктів. Введені дані залишаються у формі.</p>
    {error&&<p role="alert" style={{color:'#ffb4b4'}}>{error}</p>}
    {notice&&<p role="status" style={{color:'#60c692'}}>{notice}</p>}
    {row===undefined?<p>Завантаження бюджету…</p>:row===null?<><h2>Налаштувати бюджет</h2><label>Мій відсоток, %<input type="number" min="0" max="100" step="0.01" value={rate} onChange={e=>setRate(e.target.value)}/></label><label>Почати нарахування з дати<input type="date" value={start} max={day} onChange={e=>setStart(e.target.value)}/></label><p className="muted">Вибери дату, з якої хочеш вести цей облік. Старі об’єкти до неї не потраплять. База — повна вартість завершеного та оплаченого замовлення, без переплати. Для старих оплат без дати використовується дата завершення.</p><button className="button primary" disabled={blocked||!validRate||!start||start>day} onClick={()=>{if(confirm('Почати облік з '+start+'? Перевір, що за включені об’єкти ще не забирав цей бюджет.'))void save(accrue({start,rates:[{day:start,percent:Number(rate)}],accruals:[],withdrawals:[]},projects),null,'Бюджет створено.')}}>Почати облік</button></>:state&&totals&&calculated&&<>
    <label>Мій відсоток, %<input type="number" min="0" max="100" step="0.01" value={rate} onChange={e=>setRate(e.target.value)}/></label><button className="button secondary" disabled={blocked||!validRate||Number(rate)===state.rates[state.rates.length-1].percent} onClick={()=>{if(confirm('Змінити відсоток тільки для нових нарахувань?'))void save({...calculated,rates:[...state.rates.filter(r=>r.day!==day),{day,percent:Number(rate)}]},row,'Відсоток змінено.')}}>Зберегти відсоток</button>
    {quote&&<>
    <h2>Зарплата за період</h2>
-   <label>З дати (попередні періоди закрито)<input type="date" value={quote.from} readOnly/></label>
+   <label>З дати (автоматично)<input type="date" value={quote.from} readOnly/></label>
    <label>По дату включно<input type="date" value={end} min={quote.from} max={day} onChange={e=>setEnd(e.target.value)}/></label>
    <div className="info-row"><span>Нараховано за період</span><b>{money(quote.gross)}</b></div>
    <div className="info-row"><span>Непогашені аванси / попередні виплати</span><b>{money(quote.advance)}</b></div>
@@ -68,7 +68,7 @@ export default function OwnerBudget({owner,projects,synced}:{owner:string;projec
    </>}
    <div className="info-row"><span>Нараховано за весь період</span><b>{money(totals.accrued)}</b></div>
    <div className="info-row"><span>Отримано за весь період</span><b>{money(totals.paid)}</b></div>
-   <h3>Нарахування по об’єктах</h3>
+   <h3>Нарахування по об’єктах за вибраний період</h3>
    {!quote?.rows.length&&<p className="muted">Ще немає нарахувань.</p>}
    {quote?.rows.slice().reverse().map(a=><div key={a.id} className="info-row"><span>{a.client||a.id}<br/><small>{a.day} · {money(a.baseCents)} × {a.percent}%{a.estimatedDay?' · дата завершення (оплата без дати)':''}</small></span><b>{money(a.cents)}</b></div>)}
    <h3>Історія моїх виплат</h3>
