@@ -4,7 +4,7 @@ import {categoryOf,num,stockPlan,type CatalogItem,type PurchasePrices,type RoomP
 export type CostNeed={roomId:string;room:string;itemId:string;label:string;quantity:number;unit:string;priceUnit:string;field:keyof PurchasePrices;consumable?:boolean;fabric?:boolean}
 export type CostLine=CostNeed&{unitPrice:number|null;amount:number|null}
 export type CostSnapshot={at:string;signature:string;lines:CostLine[]}
-export type ObjectCosts={snapshot?:CostSnapshot;fabricCost?:string;wages?:string;extra?:string;consumableQuantities?:Quantities;transport?:TransportRecord}
+export type ObjectCosts={financialClose?:{at:string;signature:string};snapshot?:CostSnapshot;fabricCost?:string;wages?:string;extra?:string;consumableQuantities?:Quantities;transport?:TransportRecord}
 export function priceValue(v:unknown):number|null {
  if(v==null||String(v).trim()==='')return null
  const n=Number(String(v).replace(',','.'));return Number.isFinite(n)&&n>=0?n:null
@@ -68,3 +68,5 @@ export function projectMaterialLines(needs:CostNeed[],catalog:CatalogItem[],rule
  const awaitingFabric=hasFabric&&priceValue(value.fabricCost)===null
  return {current,lines,hasFabric,awaitingFabric}
 }
+
+export function financialCloseSignature(revenue:number,received:number,lines:CostLine[],wages:number,extra:number,fuel:number){return JSON.stringify([Math.round(revenue*100),Math.round(received*100),lines.map(l=>[l.roomId,l.itemId,l.field,l.quantity,l.unitPrice,l.amount]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))),Math.round(wages*100),Math.round(extra*100),Math.round(fuel*100)])}
