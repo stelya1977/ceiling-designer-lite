@@ -35,10 +35,10 @@ export function nextPeriodStart(state:BudgetState):string{
 export function outstandingAdvance(state:BudgetState):number{
  return Math.max(0,state.withdrawals.filter(w=>w.kind!=='settlement').reduce((n,w)=>n+w.cents,0)-(state.settlements||[]).reduce((n,s)=>n+s.offset,0))
 }
-// The initial date can be moved backwards until the first period is closed.
+// The initial date can be extended to cover earlier unclosed dates.
 // Preserve every existing accrual, advance and rate change.
 export function extendBudgetStart(state:BudgetState,from:string):BudgetState{
- if(!validDay(from)||from>=state.start||state.settlements?.length)return state
+ if(!validDay(from)||from>=state.start)return state
  const first=state.rates[0]
  return first?{...state,start:from,rates:[{day:from,percent:first.percent},...state.rates]}:state
 }
