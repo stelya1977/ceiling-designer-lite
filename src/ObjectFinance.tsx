@@ -36,7 +36,7 @@ export default function ObjectFinance({owner,projectId,client,completedAt,estima
  <details open={undefined}><summary style={{cursor:'pointer',fontWeight:700}}>Матеріали ({lines.length}) · {money(summary.known)}{summary.missing?` · без ціни: ${summary.missing}`:''}</summary>
  {lines.map((r,i)=><div className="info-row" key={i}><div><small className="muted">{r.room}</small><div>{r.label}</div><small>{qty(r.quantity)} {r.unit} × {r.unitPrice===null?'ціна не задана':money(r.unitPrice)}</small></div><b style={{color:r.amount===null?'#ffd27a':undefined}}>{r.amount===null?'—':money(r.amount)}</b></div>)}
  </details>
- {summary.missing>0&&<p style={{color:'#ffd27a'}}>Не задано {summary.missing} закупівельних цін. Нуль вводиться явно, якщо позиція не має матеріальної вартості.</p>}
+ {summary.missing>0&&<div style={{color:'#ffd27a'}}><p>Не задано {summary.missing} закупівельних цін. Нуль вводиться явно, якщо позиція не має матеріальної вартості.</p>{Array.from(new Set(lines.filter(r=>r.amount===null).map(r=>r.label))).map(name=><div key={name}>• {name}</div>)}</div>}
  <div style={{display:'flex',gap:8,flexWrap:'wrap',margin:'12px 0'}}><button className="button secondary" disabled={!canFreeze} onClick={()=>{if(snapshot&&!confirm('Замінити зафіксовані ціни поточними цінами каталогу?'))return;onChange({...value,snapshot:{at:new Date().toISOString(),signature,lines:current}})}}>{snapshot?'Перефіксувати з каталогу':'Зафіксувати собівартість'}</button></div>
  {snapshot&&!canFreeze&&<p className="muted">Для нової фіксації потрібні всі актуальні ціни та коректні розміри.</p>}
  {line(summary.complete?'Собівартість матеріалів':'Відомі витрати на матеріали',money(summary.known))}{line('Залишок після матеріалів',summary.margin===null?'Не визначено':money(summary.margin))}
@@ -51,8 +51,8 @@ export default function ObjectFinance({owner,projectId,client,completedAt,estima
  {line('Збережені витрати на пальне',transportTotal(value.transport)===null?'Не визначено':money(transportTotal(value.transport)!.cents/100))}
  <div style={{marginTop:16,border:'1px solid #e5a900',borderRadius:12,padding:12}}><h3>Фінансовий підсумок</h3>
  {line('Полотна',hasFabric?(awaitingFabric?'Не визначено':money(priceValue(value.fabricCost)??0)):'0 грн')}
- {line('Комплектуючі',money(lines.filter(l=>!l.fabric&&!l.consumable).reduce((n,l)=>n+(l.amount??0),0)))}
- {line('Розхідні матеріали',money(lines.filter(l=>l.consumable).reduce((n,l)=>n+(l.amount??0),0)))}
+ {line('Комплектуючі',money(lines.filter(l=>!l.fabric&&!l.consumable).reduce((n,l)=>n+(l.amount??0),0))+(lines.some(l=>!l.fabric&&!l.consumable&&l.amount===null)?' (неповні)':''))}
+ {line('Розхідні матеріали',money(lines.filter(l=>l.consumable).reduce((n,l)=>n+(l.amount??0),0))+(lines.some(l=>l.consumable&&l.amount===null)?' (неповні)':''))}
  {line('Зарплата',labor===null?'Не визначено':money(labor))}
  {line('Пальне',fuel===null?'Не визначено':money(fuel.cents/100))}
  {line('Додаткові витрати',extra===null?'Не визначено':money(extra))}
