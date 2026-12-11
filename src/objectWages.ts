@@ -7,7 +7,7 @@ type Visit={project_id:string;worker_id:string;work_day:string}
 type Candidate={project_id:string;completion_day:string;team:string[];worker_days:number;total_days:number;project:unknown;client:string;base_cents:number|null;fixed_cents:number|null}
 type Config={rates:Record<string,number>;rules:PayrollRule[]}
 export async function readFinanceRows<T>(table:string,columns:string,owner:string,key:string,projectId?:string){
- const rows:T[]=[];for(let i=0;;i+=500){let q=supabase.from(table).select(columns).eq('owner_id',owner);if(projectId)q=q.eq('project_id',projectId);const r=await q.order(key).range(i,i+499);if(r.error)throw r.error;rows.push(...((r.data||[]) as unknown as T[]));if((r.data||[]).length<500)return rows}
+ const rows:T[]=[];for(let i=0;;i+=500){let q=supabase.from(table).select(columns).eq('owner_id',owner);if(projectId)q=q.eq('project_id',projectId);q=q.order(key);if(table==='ceiling_participation')q=q.order('worker_id').order('work_day');const r=await q.range(i,i+499);if(r.error)throw r.error;rows.push(...((r.data||[]) as unknown as T[]));if((r.data||[]).length<500)return rows}
 }
 // Already registered allocations are authoritative. Only preview outstanding workers;
 // no payments, claims or payroll settings are created by financial reports.
