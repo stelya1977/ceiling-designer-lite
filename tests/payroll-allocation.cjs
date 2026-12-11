@@ -9,3 +9,8 @@ a.equal(next.total,80000);a.equal(next.costTotal,2550000);a.equal(next.accrued.l
 const later=wagesForPeriod([...payments,{id:'p2',amount:24700,paid_on:'2026-12-10'}],{...data,allocations:[...data.allocations,{...accrued,payment_id:'p2'}],accrued:[],accrualMissing:[]},'2026-12');
 a.equal(later.costTotal,next.costTotal);a.equal(later.total,2550000);
 console.log('Accrued salary is an expense before payment and is counted once after payment');
+
+const debtMod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/payrollDebt.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{exports:debtMod.exports,module:debtMod});
+const {payrollDebt}=debtMod.exports;
+const debtData={allocations:data.allocations,pending:[],accrued:[{...accrued,payment_id:'accrued:ivan',worker_name:'Іван',cents:951800},{...accrued,payment_id:'accrued:denys',worker_name:'Денис',cents:698000},{...accrued,payment_id:'accrued:kolya',worker_name:'Коля',cents:820200}],accrualMissing:[]};
+const debt=payrollDebt(debtData);a.equal(debt.total,2470000);a.equal(debt.objects,1);a.equal(debt.people.length,3);a.equal(debt.complete,true);a.equal(payrollDebt({...debtData,accrued:[]}).total,0);a.equal(payrollDebt({...debtData,accrualMissing:[{project_id:'missing'}]}).complete,false);a.equal(payrollDebt(data).complete,false);console.log('Payroll debt independent of cash dates assertions passed');
