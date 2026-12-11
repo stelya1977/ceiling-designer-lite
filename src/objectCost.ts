@@ -3,7 +3,7 @@ import {type Consumable,type ConsumableNeed,type Quantities} from './consumables
 import {categoryOf,num,stockPlan,type CatalogItem,type PurchasePrices,type RoomPricing} from './pricing'
 export type CostNeed={roomId:string;room:string;itemId:string;label:string;quantity:number;unit:string;priceUnit:string;field:keyof PurchasePrices;consumable?:boolean;fabric?:boolean}
 export type CostLine=CostNeed&{unitPrice:number|null;amount:number|null}
-export type CostSnapshot={at:string;signature:string;lines:CostLine[]}
+export type CostSnapshot={at:string;signature:string;lines:CostLine[];source?:'completion'|'backfill';updatedAt?:string}
 export type ObjectCosts={financialClose?:{at:string;signature:string};snapshot?:CostSnapshot;fabricCost?:string;wages?:string;extra?:string;consumableQuantities?:Quantities;transport?:TransportRecord}
 export function priceValue(v:unknown):number|null {
  if(v==null||String(v).trim()==='')return null
@@ -70,3 +70,18 @@ export function projectMaterialLines(needs:CostNeed[],catalog:CatalogItem[],rule
 }
 
 export function financialCloseSignature(revenue:number,received:number,lines:CostLine[],wages:number,extra:number,fuel:number){return JSON.stringify([Math.round(revenue*100),Math.round(received*100),lines.map(l=>[l.roomId,l.itemId,l.field,l.quantity,l.unitPrice,l.amount]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))),Math.round(wages*100),Math.round(extra*100),Math.round(fuel*100)])}
+
+// Keep the original capture date and all known historical unit prices. Missing
+// prices are intentionally null until the administrator explicitly fills them.
+export function captureCompletedCosts(needs:CostNeed[],catalog:CatalogItem[],rules:Consumable[],value:ObjectCosts,at:string,source:'completion'|'backfill'):CostSnapshot|null{
+ if(value.snapshot||!needs.length)return null
+ const {current}=projectMaterialLines(needs,catalog,rules,value)
+ return {at,signature:costSignature(needs),lines:current,source}
+}
+const costPriceKey=(l:CostNeed)=>JSON.stringify([l.roomId,l.itemId,l.field,l.unit,l.priceUnit,!!l.consumable])
+export function updateCapturedCosts(old:CostSnapshot,current:CostLine[],signature:string,at:string):CostSnapshot{
+ const prices=new Map<string,Set<number>>()
+ for(const l of old.lines){if(l.unitPrice===null||l.fabric)continue;const k=costPriceKey(l),set=prices.get(k)||new Set<number>();set.add(l.unitPrice);prices.set(k,set)}
+ const lines=current.map(l=>{const set=prices.get(costPriceKey(l));if(!set||set.size!==1||l.fabric)return l;const unitPrice=[...set][0];return {...l,unitPrice,amount:Math.round(unitPrice*l.quantity*100)/100}})
+ return {...old,signature,lines,updatedAt:at}
+}
