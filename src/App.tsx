@@ -835,7 +835,10 @@ export default function App() {
     const needs:CostNeed[]=[],warnings:string[]=[],adjustments:{room:string;item:ConsumableNeed}[]=[]
     for(const r of p.rooms){
       const area=actualRoomArea(r),perimeter=roomPerimeter(r)
-      if(area===null||!(area>0)||perimeter===null||!(perimeter>0))warnings.push(`${r.name}: перевір фактичну площу та периметр.`)
+      if(perimeter===null||!(perimeter>0))warnings.push(`${r.name}: перевір периметр для матеріалів.`)
+      const invoice=p.objectCosts?.fabricCost
+      const hasInvoice=invoice!=null&&String(invoice).trim()!==''&&Number.isFinite(Number(String(invoice).replace(',','.')))&&Number(String(invoice).replace(',','.'))>=0
+      if((area===null||!(area>0))&&!hasInvoice)warnings.push(`${r.name}: потрібна фактична площа або рахунок за виготовлення полотен.`)
       // Legacy rooms must be reviewed in the modern component editor before fixing costs.
       if(!r.pricing){warnings.push(`${r.name}: старий формат комплектуючих. Переведи кімнату на новий каталог і перевір кількості перед розрахунком.`);continue}
       const result=roomNeeds(r.id,r.name,r.pricing,area||0,perimeter||0)
