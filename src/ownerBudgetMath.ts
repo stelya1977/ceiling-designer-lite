@@ -28,20 +28,32 @@ export function recordWithdrawal(state:BudgetState,cents:number,day:string,id:st
 }
 
 export function nextPeriodStart(state:BudgetState):string{
- const last=state.settlements?.slice(-1)[0]
+ const last=state.settlements?.slice().sort((a,b)=>a.to.localeCompare(b.to)).slice(-1)[0]
  if(!last)return state.start
  const d=new Date(last.to+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)
 }
 export function outstandingAdvance(state:BudgetState):number{
  return Math.max(0,state.withdrawals.filter(w=>w.kind!=='settlement').reduce((n,w)=>n+w.cents,0)-(state.settlements||[]).reduce((n,s)=>n+s.offset,0))
 }
-export function periodQuote(state:BudgetState,to:string){
- const from=nextPeriodStart(state)
- const used=new Set((state.settlements||[]).flatMap(s=>s.accrualIds))
- // Include late-arriving eligible objects from previously closed dates once, in the next settlement.
- const rows=to>=from?state.accruals.filter(a=>a.day<=to&&!used.has(a.id)):[]
+// The initial date can be moved backwards until the first period is closed.
+// Preserve every existing accrual, advance and rate change.
+export function extendBudgetStart(state:BudgetState,from:string):BudgetState{
+ if(!validDay(from)||from>=state.start||state.settlements?.length)return state
+ const first=state.rates[0]
+ return first?{...state,start:from,rates:[{day:from,percent:first.percent},...state.rates]}:state
+}
+export function periodAllowed(state:BudgetState,from:string,to:string):boolean{
+ return validDay(from)&&validDay(to)&&from>=state.start&&from<=to&&!(state.settlements||[]).some(s=>from<=s.to&&to>=s.from)
+}
+export function periodQuote(state:BudgetState,to:string,from=nextPeriodStart(state)){
+ const closed=state.settlements||[]
+ const used=new Set(closed.flatMap(s=>s.accrualIds))
+ const valid=periodAllowed(state,from,to)
+ // Late-arriving objects from closed days are carried once into a later period.
+ // Unclosed gaps remain selectable; they are not silently paid in another period.
+ const rows=valid?state.accruals.filter(a=>!used.has(a.id)&&((a.day>=from&&a.day<=to)||(a.day<from&&closed.some(s=>a.day>=s.from&&a.day<=s.to)))):[]
  const gross=rows.reduce((n,a)=>n+a.cents,0),advance=outstandingAdvance(state),offset=Math.min(gross,advance)
- return {from,to,rows,gross,advance,offset,cash:gross-offset,remainingAdvance:advance-offset}
+ return {from,to,valid,rows,gross,advance,offset,cash:gross-offset,remainingAdvance:advance-offset}
 }
 function validDay(day:string):boolean{
  if(!/^\d{4}-\d{2}-\d{2}$/.test(day))return false
@@ -52,11 +64,11 @@ export function recordAdvance(state:BudgetState,cents:number,day:string,id:strin
  if(!Number.isSafeInteger(cents)||cents<=0||!validDay(day))throw new Error('Вкажи коректну суму авансу.')
  return {...state,withdrawals:[...state.withdrawals,{id,day,cents,kind:'advance'}]}
 }
-export function settlePeriod(state:BudgetState,to:string,day:string,id:string):BudgetState{
+export function settlePeriod(state:BudgetState,to:string,day:string,id:string,from=nextPeriodStart(state)):BudgetState{
  if(state.settlements?.some(s=>s.id===id))return state
  if(state.withdrawals.some(w=>w.id===id))throw new Error('Повторний ідентифікатор виплати.')
- const q=periodQuote(state,to)
- if(!validDay(day)||!validDay(to)||to<q.from||to>day||!q.rows.length)throw new Error('Немає доступних нарахувань за цей період.')
+ const q=periodQuote(state,to,from)
+ if(!validDay(day)||!q.valid||to>day||!q.rows.length)throw new Error('Немає доступних нарахувань за цей період.')
  const settlement: Settlement={id,from:q.from,to,day,accrualIds:q.rows.map(a=>a.id),gross:q.gross,offset:q.offset,cash:q.cash}
  return {...state,settlements:[...(state.settlements||[]),settlement],withdrawals:q.cash>0?[...state.withdrawals,{id,day,cents:q.cash,kind:'settlement'}]:state.withdrawals}
 }
