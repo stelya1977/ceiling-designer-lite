@@ -24,7 +24,7 @@ import {stockAlerts} from './stockAlerts'
 import {includesDemand,warehouseFromCatalog,stockRows,type StockRow,type WarehouseData} from './warehouse'
 import ObjectFinance from './ObjectFinance'
 import {inventoryAdjustment,actualMaterialCost,movements,reservations} from './stockMovement'
-import {roomNeeds,consumableCostNeeds,type ObjectCosts,type CostNeed} from './objectCost'
+import {roomNeeds,consumableCostNeeds,captureCompletedCosts,type ObjectCosts,type CostNeed} from './objectCost'
 import Consumables from './ConsumablesView'
 import {rulesFromCatalog,automaticNeeds,manualNeeds,LED_ID,type Consumable,type ConsumableNeed} from './consumables'
 import {reviseDeposit,assignDepositDate,kyivDay,type MoneyPart,type CashRow} from './financeMath'
@@ -559,7 +559,8 @@ export default function App() {
   function archiveActive(complete:boolean) {
     if(!active || active.archivedAt)return
     if(!confirm(complete?'Позначити об’єкт виконаним і перенести в архів?':'Перенести об’єкт в архів без позначки виконання?'))return
-    syncProject(archive(active,new Date().toISOString(),complete))
+    const at=new Date().toISOString(),updated=archive(active,at,complete)
+    syncProject(complete?freezeCompletedProject(updated,at,'completion'):updated)
     setProjectView('archive');setArchiveFilter('all')
   }
   function markPayment(p:Project, paid:boolean) {
@@ -854,6 +855,27 @@ export default function App() {
     adjustments.push(...manual.map(item=>({room:'Весь об’єкт',item})))
     return {needs,warnings,adjustments}
   }
+
+  // Capture at the first synchronized owner session after a worker completes a
+  // job, including existing completed jobs. Never overwrite an existing snapshot.
+  function freezeCompletedProject(p:Project,at:string,source:'completion'|'backfill'):Project {
+    if(!p.completedAt||p.objectCosts?.snapshot)return p
+    const {needs}=projectCostNeeds(p)
+    const snapshot=captureCompletedCosts(needs,availableCatalog,consumableRules,p.objectCosts||{},at,source)
+    return snapshot?{...p,objectCosts:{...p.objectCosts,snapshot}}:p
+  }
+  useEffect(()=>{
+    if(!cloud.session||cloud.conflict||cloud.busy||cloud.status!=='Синхронізовано')return
+    const at=new Date().toISOString(),updates=new Map<string,Project>()
+    for(const p of projects){
+      if(!p.completedAt||p.objectCosts?.snapshot)continue
+      try{const next=freezeCompletedProject(p,at,'backfill');if(next!==p)updates.set(p.id,next)}catch{/* Invalid legacy data remains visible for manual correction. */}
+    }
+    if(!updates.size)return
+    setProjects(prev=>prev.map(p=>p.objectCosts?.snapshot?p:updates.get(p.id)||p))
+    const merge=(p:Project|null)=>{if(!p||p.objectCosts?.snapshot)return p;const snap=updates.get(p.id)?.objectCosts?.snapshot;return snap?{...p,objectCosts:{...p.objectCosts,snapshot:snap}}:p}
+    setActive(merge);setEstimateProject(merge)
+  },[projects,catalog,cloud.session?.user.id,cloud.status,cloud.busy,cloud.conflict])
 
   function saveWarehouse(entry:StockRow|string,quantity:string,label?:string,unit?:Unit){
     if(cloud.conflict||!cloud.session||!(cloud.status==='Синхронізовано'||cloud.status.startsWith('Офлайн')||cloud.status.startsWith('Синхронізація')))return
