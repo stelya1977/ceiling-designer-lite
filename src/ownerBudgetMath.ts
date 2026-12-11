@@ -1,6 +1,8 @@
 export type BudgetProject={id:string;client:string;eligible:boolean;day:string;estimatedDay:boolean;baseCents:number}
 export type Accrual={id:string;client:string;day:string;estimatedDay:boolean;baseCents:number;percent:number;cents:number}
-export type BudgetState={start:string;rates:{day:string;percent:number}[];accruals:Accrual[];withdrawals:{id:string;day:string;cents:number}[]}
+export type Withdrawal={id:string;day:string;cents:number;kind?:'advance'|'settlement'}
+export type Settlement={id:string;from:string;to:string;day:string;accrualIds:string[];gross:number;offset:number;cash:number}
+export type BudgetState={start:string;rates:{day:string;percent:number}[];accruals:Accrual[];withdrawals:Withdrawal[];settlements?:Settlement[]}
 export function accrue(state:BudgetState,projects:BudgetProject[]):BudgetState{
  const seen=new Set(state.accruals.map(a=>a.id)), additions:Accrual[]=[]
  for(const p of projects){
@@ -23,4 +25,38 @@ export function recordWithdrawal(state:BudgetState,cents:number,day:string,id:st
  const balance=ownerTotals(state,day,day).balance
  if(!Number.isSafeInteger(cents)||cents<=0||cents>balance)throw new Error('Сума перевищує доступний бюджет.')
  return {...state,withdrawals:[...state.withdrawals,{id,day,cents}]}
+}
+
+export function nextPeriodStart(state:BudgetState):string{
+ const last=state.settlements?.slice(-1)[0]
+ if(!last)return state.start
+ const d=new Date(last.to+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)
+}
+export function outstandingAdvance(state:BudgetState):number{
+ return Math.max(0,state.withdrawals.filter(w=>w.kind!=='settlement').reduce((n,w)=>n+w.cents,0)-(state.settlements||[]).reduce((n,s)=>n+s.offset,0))
+}
+export function periodQuote(state:BudgetState,to:string){
+ const from=nextPeriodStart(state)
+ const used=new Set((state.settlements||[]).flatMap(s=>s.accrualIds))
+ // Include late-arriving eligible objects from previously closed dates once, in the next settlement.
+ const rows=to>=from?state.accruals.filter(a=>a.day<=to&&!used.has(a.id)):[]
+ const gross=rows.reduce((n,a)=>n+a.cents,0),advance=outstandingAdvance(state),offset=Math.min(gross,advance)
+ return {from,to,rows,gross,advance,offset,cash:gross-offset,remainingAdvance:advance-offset}
+}
+function validDay(day:string):boolean{
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day))return false
+ const d=new Date(day+'T12:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===day
+}
+export function recordAdvance(state:BudgetState,cents:number,day:string,id:string):BudgetState{
+ if(state.withdrawals.some(w=>w.id===id))return state
+ if(!Number.isSafeInteger(cents)||cents<=0||!validDay(day))throw new Error('Вкажи коректну суму авансу.')
+ return {...state,withdrawals:[...state.withdrawals,{id,day,cents,kind:'advance'}]}
+}
+export function settlePeriod(state:BudgetState,to:string,day:string,id:string):BudgetState{
+ if(state.settlements?.some(s=>s.id===id))return state
+ if(state.withdrawals.some(w=>w.id===id))throw new Error('Повторний ідентифікатор виплати.')
+ const q=periodQuote(state,to)
+ if(!validDay(day)||!validDay(to)||to<q.from||to>day||!q.rows.length)throw new Error('Немає доступних нарахувань за цей період.')
+ const settlement: Settlement={id,from:q.from,to,day,accrualIds:q.rows.map(a=>a.id),gross:q.gross,offset:q.offset,cash:q.cash}
+ return {...state,settlements:[...(state.settlements||[]),settlement],withdrawals:q.cash>0?[...state.withdrawals,{id,day,cents:q.cash,kind:'settlement'}]:state.withdrawals}
 }
