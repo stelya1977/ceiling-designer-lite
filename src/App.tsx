@@ -872,8 +872,8 @@ export default function App() {
       try{const next=freezeCompletedProject(p,at,'backfill');if(next!==p)updates.set(p.id,next)}catch{/* Invalid legacy data remains visible for manual correction. */}
     }
     if(!updates.size)return
-    setProjects(prev=>prev.map(p=>p.objectCosts?.snapshot?p:updates.get(p.id)||p))
-    const merge=(p:Project|null)=>{if(!p||p.objectCosts?.snapshot)return p;const snap=updates.get(p.id)?.objectCosts?.snapshot;return snap?{...p,objectCosts:{...p.objectCosts,snapshot:snap}}:p}
+    const merge=<T extends Project|null,>(p:T):T=>{if(!p||!p.completedAt||p.objectCosts?.snapshot)return p;const snap=updates.get(p.id)?.objectCosts?.snapshot;return snap?{...p,objectCosts:{...p.objectCosts,snapshot:snap}}:p}
+    setProjects(prev=>prev.map(p=>merge(p)))
     setActive(merge);setEstimateProject(merge)
   },[projects,catalog,cloud.session?.user.id,cloud.status,cloud.busy,cloud.conflict])
 
