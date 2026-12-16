@@ -67,7 +67,7 @@ self.addEventListener('push', event => {
     })());
     return;
   }
-  const titles = {attendance:'Працівник на роботі',completed:'Об’єкт завершено',payment:'Отримано оплату',measurement:'Нагадування про замір',installation:'Нагадування про монтаж',test:'Тестове сповіщення'};
+  const titles = {attendance:'Працівник на роботі',completed:'Об’єкт завершено',payment:'Отримано оплату',measurement:'Нагадування про замір',installation:'Нагадування про монтаж',test:'Тестове сповіщення',personal:'Особисте нагадування'};
   event.waitUntil(self.registration.showNotification(kind === 'chat' ? 'НСК · Чат команди' : role === 'owner' ? 'НСК · ' + (titles[kind] || 'Нове сповіщення') : 'НСК · Нове сповіщення', {
     body: kind === 'chat' ? 'Нове повідомлення. Відкрий чат.' : role === 'owner' ? 'Відкрий програму, щоб переглянути деталі.' : 'Відкрий кабінет монтажника, щоб переглянути повідомлення.',
     icon: '/icon-192.png', badge: '/icon-192.png', tag: id ? 'nsk-' + id : 'nsk-push',
