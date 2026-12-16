@@ -3,6 +3,7 @@ import {qrAmount} from './paymentQr'
 import {qrMarkup} from './qrMarkup'
 import OwnerNotifications from './OwnerNotifications'
 import OwnerReminders from './OwnerReminders'
+import PersonalReminders from './PersonalReminders'
 import {useCompanyDocuments,CompanyDocumentsPanel} from './CompanyDocumentsView'
 import {documentHeader,customerFooter,watermarkCss} from './companyDocuments'
 import {reportHtml} from './reportPrint'
@@ -2225,6 +2226,7 @@ export default function App() {
               <div><div className="eyebrow">РОБОЧИЙ ПРОСТІР</div><h1>{projectView==='archive'?'Архів об’єктів':projectView==='calendar'?'Календар замірів':'Об’єкти'}</h1><p className="muted">{projectView==='archive'?'Виконані та заархівовані замовлення':projectView==='calendar'?'Об’єкти за датою заміру':'Керування замовленнями та приміщеннями'}</p></div>
               {projectView==='active'&&<button className="button primary" onClick={()=>{resetForm();setCreating(true)}}><Plus size={18}/> Створити об’єкт</button>}
             </div>
+            {projectView==='active'&&cloud.session&&<PersonalReminders key={cloud.session.user.id} owner={cloud.session.user.id}/>}
             {projectView==='active'&&<div className="stats">
               <div className="stat-card"><span>Активні об’єкти</span><strong>{liveProjects.length}</strong></div>
               <div className="stat-card"><span>Кімнат / стель</span><strong>{liveProjects.reduce((n,p)=>n+p.rooms.length,0)}</strong></div>
