@@ -2,7 +2,7 @@ import {useEffect,useState} from 'react'
 import {supabase} from './cloud'
 const marker='nsk-push-owner-v1'
 const workerMarker='nsk-push-worker-v1'
-const kinds=[['attendance','Працівник на роботі'],['completed','Об’єкт завершено'],['payment','Отримано оплату'],['measurement','Нагадування про замір'],['installation','Нагадування про монтаж'],['chat','Нові повідомлення в чаті']] as const
+const kinds=[['attendance','Працівник на роботі'],['completed','Об’єкт завершено'],['payment','Отримано оплату'],['measurement','Нагадування про замір'],['installation','Нагадування про монтаж'],['chat','Нові повідомлення в чаті'],['personal','Особисті нагадування']] as const
 const supported=()=>typeof Notification!=='undefined'&&'serviceWorker' in navigator&&'PushManager' in window
 const read=()=>{try{return JSON.parse(localStorage.getItem(marker)||'null') as {uid:string;kinds:string[];chatPreferenceVersion?:number}|null}catch{return null}}
 const clear=()=>{try{localStorage.removeItem(marker)}catch{}}
