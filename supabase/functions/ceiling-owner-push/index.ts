@@ -44,7 +44,7 @@ async function dispatch(id:string){
   const devices=(r.data||[]).filter(d=>allowedEndpoint(d.endpoint)&&validKey(d.p256dh,65)&&validKey(d.auth_key,16)&&(n.kind==='test'||d.kinds.includes(n.kind)));
   if(!devices.length){await state(id,'no_device');return;}
   const keys=await getKeys();let sent=0,expired=0;
-  await Promise.all(devices.map(async d=>{try{await webpush.sendNotification({endpoint:d.endpoint,keys:{p256dh:d.p256dh,auth:d.auth_key}},JSON.stringify({id,role:'owner',kind:n.kind}),{TTL:3600,urgency:'normal',timeout:8000,vapidDetails:{subject:'https://ceiling-designer-lite.onrender.com',...keys}});sent++;}catch(e){const status=(e as {statusCode?:number})?.statusCode;if(status===404||status===410){expired++;await db.from('ceiling_owner_push_devices').delete().eq('owner_id',n.owner_id).eq('endpoint',d.endpoint);}}}));
+  await Promise.all(devices.map(async d=>{try{await webpush.sendNotification({endpoint:d.endpoint,keys:{p256dh:d.p256dh,auth:d.auth_key}},JSON.stringify({id,role:'owner',kind:n.kind}),{TTL:3600,urgency:n.kind==='personal'?'high':'normal',timeout:8000,vapidDetails:{subject:'https://ceiling-designer-lite.onrender.com',...keys}});sent++;}catch(e){const status=(e as {statusCode?:number})?.statusCode;if(status===404||status===410){expired++;await db.from('ceiling_owner_push_devices').delete().eq('owner_id',n.owner_id).eq('endpoint',d.endpoint);}}}));
   await state(id,sent?'sent':expired===devices.length?'no_device':'failed');
  }catch(e){await state(id,'failed').catch(()=>{});throw e;}
 }
