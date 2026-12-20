@@ -266,7 +266,7 @@ function geometryNote(room:Room):string {
   if(room.shape==='rectangle')return rectangleMismatch(room)?'УВАГА: діагоналі не відповідають прямокутнику. Перевір заміри або обери складну форму.':!(Number(room.length)>0&&Number(room.width)>0)?'Ескіз: не всі розміри внесено.':''
   if(room.geometryMode!=='measured')return 'Ескіз: пропорції за замірами не перевірені.'
   const result=measuredGeometry(room)
-  return result.ok?(result.maxError>1e-6?`Контур узгоджено в межах допуску: максимальна розбіжність ${(result.maxError*100).toFixed(2)} см. Наведені заміри — вихідні.`:''):`УВАГА: контур не підтверджено. ${result.reason}`
+  return result.ok?((room.symmetricOctagon?'Побудовано за підтвердженим припущенням симетрії та габаритами. ':'')+(result.maxError>1e-6?`Контур узгоджено в межах допуску: максимальна розбіжність ${(result.maxError*100).toFixed(2)} см. Наведені заміри — вихідні.`:'')):`УВАГА: контур не підтверджено. ${result.reason}`
 }
 const defaultComponents = () => ({
   ceiling: 'fabric' as const,
@@ -1350,7 +1350,7 @@ export default function App() {
   function overallBoundsEditor(room: Room) {
     return <div style={{marginTop:18,padding:14,border:'1px solid #647586',borderRadius:10}}>
       <h3 style={{marginTop:0}}>Габаритні розміри стелі</h3>
-      <p className="muted">Загальна ширина та висота фактичного контуру, включно з дугами. Можна задати вручну, не змінюючи довжини сторін, діагоналі та форму креслення.</p>
+      <p className="muted">Загальна ширина та висота фактичного контуру, включно з дугами. Можна задати вручну, не змінюючи внесені заміри. У режимі симетричного восьмикутника габарити визначають форму креслення.</p>
       {(()=>{const manual=usesManualBounds(room.overallBoundsMode,room.overallWidth,room.overallHeight),automatic=automaticRoomBounds(room);return <>
         <div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:10}}>
           <button type="button" aria-pressed={!manual} style={{...buttonStyle,background:!manual?'#ffb900':'#405263',color:!manual?'#18222c':'#fff'}} onClick={()=>updateRoom(room.id,{overallBoundsMode:'auto',overallWidth:undefined,overallHeight:undefined,symmetricOctagon:false})}>Автоматично</button>
