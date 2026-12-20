@@ -1,6 +1,7 @@
 import type {GeometryPoint as P} from './measuredGeometry'
 export type CornerRound={corner:number;radius:string}
-export type SideArc={side:number;rise:string;direction:'out'|'in'}
+// Legacy rise field holds the entered measurement; missing measure means sagitta.
+export type SideArc={side:number;rise:string;measure?:'length'|'rise';direction:'out'|'in'}
 export type Cutout={id:string;kind:'rectangle'|'circle';along:string;inward:string;width:string;height:string}
 export type Features={rounds?:CornerRound[];arcs?:SideArc[];cutouts?:Cutout[]}
 type Segment={a:P;b:P;r?:number;theta?:number;c?:P}
@@ -21,6 +22,13 @@ function inside(p:P,poly:P[]){let yes=false;for(let i=0,j=poly.length-1;i<poly.l
 function near(a:P,b:P,c:P){const d=sub(b,a),t=Math.max(0,Math.min(1,dot(sub(c,a),d)/Math.max(eps,dot(d,d))));return dist(c,add(a,mul(d,t)))}
 function overlap(a:P[],b:P[]){for(let i=0;i<a.length;i++)for(let j=0;j<b.length;j++){const p=a[i],q=a[(i+1)%a.length],r=b[j],s=b[(j+1)%b.length];if(hit(p,q,r,s)||near(p,q,r)<0.002||near(r,s,p)<0.002)return true}return false}
 function metrics(s:Segment[]){return {area:Math.abs(s.reduce((a,v)=>a+cross(v.a,v.b)/2+(v.r&&v.theta?v.r*v.r*(v.theta-Math.sin(v.theta))/2:0),0)),perimeter:s.reduce((a,v)=>a+(v.r&&v.theta?v.r*Math.abs(v.theta):dist(v.a,v.b)),0)}}
+// Invert circular minor-arc length L = chord * t / sin(t), t = half sweep.
+export function arcRiseFromLength(chord:number,length:number):number|null {
+ if(!Number.isFinite(chord)||!Number.isFinite(length)||chord<=0||length<=chord||length>Math.PI*chord/2+eps)return null
+ let lo=0,hi=Math.PI/2
+ for(let i=0;i<60;i++){const t=(lo+hi)/2;if(chord*t/Math.sin(t)<length)lo=t;else hi=t}
+ return chord/2*Math.tan((lo+hi)/4)
+}
 export function buildContour(base:P[],f:Features):ContourResult{
  const n=base.length;if(n<3||n>16||base.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y))||!simple(base))return fail('Спочатку побудуй правильний базовий контур.')
  const winding=Math.sign(signed(base)), rounds=new Map<number,Segment>(),arcs=new Map<number,Segment>();const entry=base.slice(),exit=base.slice()
@@ -29,8 +37,11 @@ export function buildContour(base:P[],f:Features):ContourResult{
   const t=r*Math.tan(Math.abs(theta)/2);if(t>=dist(p,base[(i+n-1)%n])-eps||t>=dist(p,base[(i+1)%n])-eps)return fail(`Завеликий радіус кута ${letter(i)}.`)
   const a=sub(p,mul(u,t)),b=add(p,mul(w,t)),c=add(a,mul(left(u),Math.sign(theta)*r));entry[i]=a;exit[i]=b;rounds.set(i,{a,b,c,r,theta})
  }
- for(const v of f.arcs||[]){const i=v.side,h=pos(v.rise);if(!Number.isInteger(i)||i<0||i>=n||arcs.has(i)||!h||!['out','in'].includes(v.direction))return fail('Вкажи стрілу прогину для кожної дуги.')
-  const j=(i+1)%n,a=base[i],b=base[j],d=dist(a,b);if(rounds.has(i)||rounds.has(j))return fail(`Дуга ${letter(i)}${letter(j)} не може одночасно мати заокруглення на кінцях.`);if(h>d/2+eps)return fail(`Стріла дуги ${letter(i)}${letter(j)} не може перевищувати половину хорди.`)
+ for(const v of f.arcs||[]){const i=v.side,value=pos(v.rise);if(!Number.isInteger(i)||i<0||i>=n||arcs.has(i)||!value||!['out','in'].includes(v.direction))return fail('Вкажи довжину заокруглення або стрілу для кожної дуги.')
+  const j=(i+1)%n,a=base[i],b=base[j],d=dist(a,b);if(rounds.has(i)||rounds.has(j))return fail(`Дуга ${letter(i)}${letter(j)} не може одночасно мати заокруглення на кінцях.`)
+  const h=v.measure==='length'?arcRiseFromLength(d,value):value
+  if(h===null)return fail(`Довжина заокруглення ${letter(i)}${letter(j)} має бути більшою за хорду і не більшою за довжину півкола.`)
+  if(h>d/2+eps)return fail(`Стріла дуги ${letter(i)}${letter(j)} не може перевищувати половину хорди. Якщо вимірював по кривій, вибери довжину заокруглення.`)
   const direction=v.direction==='out'?1:-1,r=d*d/(8*h)+h/2,theta=4*Math.atan2(2*h,d)*winding*direction,bulge=mul(left(unit(sub(b,a))),-winding*direction),c=add(mul(add(a,b),0.5),mul(bulge,h-r));arcs.set(i,{a,b,r,theta,c})
  }
  const outline:Segment[]=[];for(let i=0;i<n;i++){const j=(i+1)%n,d=unit(sub(base[j],base[i]));if(dot(sub(entry[j],exit[i]),d)<=eps)return fail(`Заокруглення перекривають сторону ${letter(i)}${letter(j)}.`);outline.push(arcs.get(i)||straight(exit[i],entry[j]));if(rounds.has(j))outline.push(rounds.get(j)!)}
