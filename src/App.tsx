@@ -421,7 +421,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.68')
+        setUpdateAvailable(event.data.version !== '0.7.69')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -804,6 +804,10 @@ export default function App() {
     if(roomHasFeatures(room)){
       const feature=featureResult(room)
       return feature?.ok?projectedBounds(feature.base,feature.outline):null
+    }
+    if(room.shape==='rectangle'){
+      const l=Number(room.length),w=Number(room.width)
+      return l>0&&w>0&&!rectangleMismatch(room)?projectedBounds([{x:0,y:w},{x:0,y:0},{x:l,y:0},{x:l,y:w}]):null
     }
     if(room.shape!=='polygon'||room.sides.some(s=>!(Number(s.length)>0)))return null
     const geometry=measuredGeometry(room)
@@ -1335,7 +1339,13 @@ export default function App() {
           <button className="button secondary" type="button" onClick={()=>{const next={...values};delete next[k];updateRoom(room.id,{diagonals:next})}}>Видалити {k}</button>
         </div>)}
       </div>
-      <h3 style={{marginTop:20}}>Габаритні розміри</h3>
+    </div>
+  }
+
+  function overallBoundsEditor(room: Room) {
+    return <div style={{marginTop:18,padding:14,border:'1px solid #647586',borderRadius:10}}>
+      <h3 style={{marginTop:0}}>Габаритні розміри стелі</h3>
+      <p className="muted">Загальна ширина та висота фактичного контуру, включно з дугами. Можна задати вручну, не змінюючи довжини сторін, діагоналі та форму креслення.</p>
       {(()=>{const manual=usesManualBounds(room.overallBoundsMode,room.overallWidth,room.overallHeight),automatic=automaticRoomBounds(room);return <>
         <div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:10}}>
           <button type="button" aria-pressed={!manual} style={{...buttonStyle,background:!manual?'#ffb900':'#405263',color:!manual?'#18222c':'#fff'}} onClick={()=>updateRoom(room.id,{overallBoundsMode:'auto',overallWidth:undefined,overallHeight:undefined})}>Автоматично</button>
@@ -1385,7 +1395,14 @@ export default function App() {
     const grid={display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(125px,1fr))',gap:8}
     const choices=Array.from({length:n},(_,i)=>i)
     const freeCorners=choices.filter(i=>!rounds.some(r=>r.corner===i)&&!arcs.some(a=>a.side===i||(a.side+1)%n===i))
-    const freeSides=choices.filter(i=>!arcs.some(a=>a.side===i)&&!rounds.some(r=>r.corner===i||r.corner===(i+1)%n))
+    const freeSides=choices.filter(i=>!arcs.some(a=>a.side===i))
+    const conflictingRounds=(side:number)=>rounds.filter(r=>r.corner===side||r.corner===(side+1)%n)
+    const addArc=(side:number)=>{
+      if(!freeSides.includes(side))return
+      const conflicts=conflictingRounds(side)
+      if(conflicts.length&&!window.confirm(`Хорда ${L(side)}–${L((side+1)%n)} має заокруглення R у точках ${conflicts.map(r=>L(r.corner)).join(', ')}. Замінити ці заокруглення дугою між кінцями хорди? Інші дуги й заокруглення залишаться.`))return
+      update({arcs:[...arcs,{side,rise:'',direction:'out'}],...(conflicts.length?{rounds:rounds.filter(r=>!conflicts.includes(r))}:{})})
+    }
     const patchHole=(id:string,patch:Partial<Cutout>)=>update({cutouts:holes.map(h=>h.id===id?{...h,...patch}:h)})
     return <div style={{marginTop:18,padding:14,border:'1px solid #647586',borderRadius:10}}>
       <h3 style={{marginTop:0}}>Заокруглення, дуги та внутрішні вирізи</h3>
@@ -1393,7 +1410,8 @@ export default function App() {
       <p className="muted">Спочатку задай базовий контур. Для заокруглень вимірюй сторони до умовних гострих кутів, а для дуги — пряму хорду між її кінцями.</p>
       <label style={labelStyle}>+ Заокруглити кут<select style={inputStyle} value="" disabled={!freeCorners.length} onChange={e=>{if(e.target.value!=='')update({rounds:[...rounds,{corner:Number(e.target.value),radius:''}]})}}><option value="">Вибрати кут…</option>{freeCorners.map(i=><option key={i} value={i}>{L(i)}</option>)}</select></label>
       {rounds.map(r=><div key={r.corner} style={grid}><label style={labelStyle}>Кут {L(r.corner)} · R, см<CmInput style={inputStyle} value={r.radius} onChange={v=>update({rounds:rounds.map(x=>x.corner===r.corner?{...x,radius:v}:x)})}/></label><button type="button" className="button secondary" onClick={()=>update({rounds:rounds.filter(x=>x.corner!==r.corner)})}>Видалити {L(r.corner)}</button></div>)}
-      <label style={labelStyle}>+ Дуга замість прямої сторони<select style={inputStyle} value="" disabled={!freeSides.length} onChange={e=>{if(e.target.value!=='')update({arcs:[...arcs,{side:Number(e.target.value),rise:'',direction:'out'}]})}}><option value="">Вибрати хорду…</option>{freeSides.map(i=><option key={i} value={i}>{L(i)}–{L((i+1)%n)}</option>)}</select></label>
+      <label style={labelStyle}>+ Дуга замість прямої сторони<select style={inputStyle} value="" disabled={!freeSides.length} onChange={e=>{if(e.target.value!=='')addArc(Number(e.target.value))}}><option value="">{freeSides.length?'Вибрати хорду…':'Усі хорди вже задані як дуги'}</option>{freeSides.map(i=><option key={i} value={i}>{L(i)}–{L((i+1)%n)}{conflictingRounds(i).length?' · є R у '+conflictingRounds(i).map(r=>L(r.corner)).join(', '):''}</option>)}</select></label>
+      {freeSides.some(i=>conflictingRounds(i).length>0)&&<p className="muted">Хорди із заокругленими кінцями доступні. Для заміни радіуса R на дугу потрібне твоє підтвердження. Одночасно R на кінці та дугу на цій хорді програма не підтримує.</p>}
       {arcs.map(a=><div key={a.side} style={grid}><label style={labelStyle}>Дуга {L(a.side)}–{L((a.side+1)%n)} · стріла, см<CmInput style={inputStyle} value={a.rise} onChange={v=>update({arcs:arcs.map(x=>x.side===a.side?{...x,rise:v}:x)})}/></label><label style={labelStyle}>Напрям<select style={inputStyle} value={a.direction} onChange={e=>update({arcs:arcs.map(x=>x.side===a.side?{...x,direction:e.target.value as 'out'|'in'}:x)})}><option value="out">Назовні</option><option value="in">Всередину</option></select></label><button type="button" className="button secondary" onClick={()=>update({arcs:arcs.filter(x=>x.side!==a.side)})}>Видалити дугу</button></div>)}
       <p className="muted">Стріла — найбільша відстань від хорди до дуги. До половини довжини хорди (півколо).</p>
       <h4>Внутрішні вирізи</h4>
@@ -1559,7 +1577,7 @@ export default function App() {
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.68</small>
+          <small>Версія 0.7.69</small>
         </div>
       </aside>
 
@@ -1573,7 +1591,7 @@ export default function App() {
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.68</small>
+            <small>v0.7.69</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
             {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
@@ -2000,6 +2018,7 @@ export default function App() {
                     onChange={value => updateRoom(activeRoom.id, { width: value === '' ? undefined : Number(value) })}
                     placeholder="Наприклад, 360"/>
                 </label>
+                {overallBoundsEditor(activeRoom)}
                 <div className="room-area">
                   <span>Площа</span>
                   <strong>{actualRoomArea(activeRoom)!==null ? `${formatNumber(actualRoomArea(activeRoom)!)} м²` : '—'}</strong>
@@ -2108,6 +2127,7 @@ export default function App() {
                   {sketchFull&&<small className="sketch-help">{activeRoom.geometryMode==='measured'?'Контур за розмірами · лише перегляд':'Перетягуй жовті точки пальцем або мишею. «Готово» — повернення до замірів.'}</small>}
                 </div>
 
+                {overallBoundsEditor(activeRoom)}
                 <h3 style={{ marginTop: 20 }}>Довжини сторін</h3>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(135px,1fr))', gap: 12 }}>
                   {activeRoom.sides.map(side => (
