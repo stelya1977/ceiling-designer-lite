@@ -41,8 +41,8 @@ import {laserPatch} from './huepar'
 import {printVertexSvg} from './printVertexLabels'
 import { metresToCm, cmToMetres, formatCm } from './measurementUnits'
 import { projectedBounds, effectiveBounds, usesManualBounds } from './roomBounds'
-import { measurementTolerance, suggestMissingDiagonals, solveOrthogonalPolygon, solveMeasuredPolygon, solveReferencePolygon, previewReference, fitDrawing, rectangleDrawing, type GeometryResult, type ReferenceResult } from './measuredGeometry'
-import { outerCurveLength, buildContour, contourDrawing, containsContourPoint, hasFeatures, type Features, type ContourResult, type Cutout } from './contourFeatures'
+import { measurementTolerance, suggestMissingDiagonals, solveOrthogonalPolygon, solveSymmetricOctagon, solveMeasuredPolygon, solveReferencePolygon, previewReference, fitDrawing, rectangleDrawing, type GeometryResult, type ReferenceResult } from './measuredGeometry'
+import { arcRiseFromLength, outerCurveLength, buildContour, contourDrawing, containsContourPoint, hasFeatures, type Features, type ContourResult, type Cutout } from './contourFeatures'
 
 import { activeStatuses, localDate, projectDate, payment, archive, restore, matchesDate, calendarDays, shiftMonth, type Workflow } from './projectWorkflow'
 import { applyContourCorners, contourCornerCount, categories, categoryOf, effectiveCatalog, newPricing, newSelection, calculate, clientComponentName, clientLength, clientLighting, snapshot, stockPlan, num, type DetailedPriceRow, type CatalogCategory, type CatalogItem, type RoomPricing, type Unit } from './pricing'
@@ -97,6 +97,7 @@ type Room = {
   geometryMode?: 'sketch' | 'measured'
   measurementToleranceCm?: string
   rightAngles?: boolean
+  symmetricOctagon?: boolean
   geometryConfirmed?: string
   reference0?: Record<string,string>
   contourFeatures?: Features
@@ -198,7 +199,7 @@ function sketchPoints(room: Room): Point[] {
 function measuredGeometry(room: Room): GeometryResult | ReferenceResult {
   const cached=geometryCache.get(room); if(cached)return cached
   const args=[room.sides.map(s=>s.length),room.diagonals||{},sketchPoints(room),measurementTolerance(room.measurementToleranceCm)] as const
-  const result=room.reference0 ? solveReferencePolygon(args[0],room.reference0,args[1],args[2],args[3]) : room.rightAngles ? solveOrthogonalPolygon(...args) : solveMeasuredPolygon(...args)
+  const result=room.reference0 ? solveReferencePolygon(args[0],room.reference0,args[1],args[2],args[3]) : room.symmetricOctagon ? solveSymmetricOctagon(args[0],args[1],args[2],room.overallWidth,room.overallHeight,args[3]) : room.rightAngles ? solveOrthogonalPolygon(...args) : solveMeasuredPolygon(...args)
   geometryCache.set(room,result);return result
 }
 const featureCache = new WeakMap<Room, ContourResult>()
@@ -215,12 +216,16 @@ function featureResult(room:Room):ContourResult|null {
     result=base?.ok?buildContour(base.points,room.contourFeatures!):{ok:false,reason:'Спочатку побудуй базовий контур за сторонами та діагоналями.'}
     if(result.ok&&base?.ok&&'reference' in base&&!containsContourPoint(result,base.reference))result={ok:false,reason:'Точка 0 опинилася поза фактичним контуром або у вирізі. Перевір її розташування.'}
   }
+  if(result.ok&&room.shape==='polygon'&&room.symmetricOctagon&&!room.reference0){
+    const b=projectedBounds(result.base,result.outline),tol=measurementTolerance(room.measurementToleranceCm)
+    if(!b||Math.abs(b.width-Number(room.overallWidth))>tol+1e-6||Math.abs(b.height-Number(room.overallHeight))>tol+1e-6)result={ok:false,reason:'Фактичний контур з дугами не відповідає заданим габаритам. Перевір напрям дуг або використовуй звичайну побудову за діагоналями.'}
+  }
   featureCache.set(room,result);return result
 }
 function featureDrawing(room:Room,w=360,h=230){const r=featureResult(room);return r?.ok?contourDrawing(r,w,h):null}
 function featureTexts(room:Room):string[]{
   const f=room.contourFeatures||{},n=room.shape==='rectangle'?4:room.sides.length,L=(i:number)=>String.fromCharCode(65+i),cm=(v:string)=>v!==''&&Number(v)===0?'0 см':formatCm(v)
-  return [...(f.rounds||[]).map(v=>`Кут ${L(v.corner)}: R = ${formatCm(v.radius)}`),...(f.arcs||[]).map(v=>`Дуга ${L(v.side)}${L((v.side+1)%n)}: стріла ${formatCm(v.rise)}, ${v.direction==='out'?'назовні':'всередину'}`),...(f.cutouts||[]).map((v,i)=>`В${i+1}: ${v.kind==='circle'?'Ø '+formatCm(v.width):formatCm(v.width)+' × '+formatCm(v.height)}; ${v.kind==='circle'?'центр':'початковий кут'}: від A уздовж AB ${cm(v.along)}, перпендикулярно від AB усередину ${cm(v.inward)}`),...((f.rounds?.length||f.arcs?.length)?['Сторони і діагоналі — між базовими (умовними) кутами; для дуг сторона означає хорду.']:[])]
+  return [...(f.rounds||[]).map(v=>`Кут ${L(v.corner)}: R = ${formatCm(v.radius)}`),...(f.arcs||[]).map(v=>`Дуга ${L(v.side)}${L((v.side+1)%n)}: ${v.measure==='length'?'довжина заокруглення':'стріла'} ${formatCm(v.rise)}, ${v.direction==='out'?'назовні':'всередину'}`),...(f.cutouts||[]).map((v,i)=>`В${i+1}: ${v.kind==='circle'?'Ø '+formatCm(v.width):formatCm(v.width)+' × '+formatCm(v.height)}; ${v.kind==='circle'?'центр':'початковий кут'}: від A уздовж AB ${cm(v.along)}, перпендикулярно від AB усередину ${cm(v.inward)}`),...((f.rounds?.length||f.arcs?.length)?['Сторони і діагоналі — між базовими (умовними) кутами; для дуг сторона означає хорду.']:[])]
 }
 function drawingPoints(room: Room, width=360, height=230): Point[] {
   const feature=featureDrawing(room,width,height);if(feature)return feature.points
@@ -246,8 +251,8 @@ function referenceSvg(room:Room,pts:Point[]):string {
   const p=referenceDrawing(room,pts);if(!p)return ''
   return pts.map(v=>`<line x1="${p.x}" y1="${p.y}" x2="${v.x}" y2="${v.y}" stroke="#1671ac" stroke-width="0.8" stroke-dasharray="4 4"/>`).join('')+`<circle cx="${p.x}" cy="${p.y}" r="4" fill="#c00000"/><text x="${p.x+7}" y="${p.y-6}" fill="#c00000" font-size="15" font-weight="bold">0</text>`
 }
-function geometrySignature(r:Room){return JSON.stringify([r.shape,r.length,r.width,r.sides.map(s=>s.length),sketchPoints(r),Object.entries(r.diagonals||{}).sort(),Object.entries(r.reference0||{}).sort(),r.measurementToleranceCm||'0.5',!!r.rightAngles])}
-function needsGeometryConfirmation(r:Room){if(r.shape!=='polygon'||r.geometryMode!=='measured')return false;const g=measuredGeometry(r);return g.ok&&(!!r.rightAngles||g.maxError>1e-6)&&r.geometryConfirmed!==geometrySignature(r)}
+function geometrySignature(r:Room){return JSON.stringify([r.shape,r.length,r.width,r.sides.map(s=>s.length),sketchPoints(r),Object.entries(r.diagonals||{}).sort(),Object.entries(r.reference0||{}).sort(),r.measurementToleranceCm||'0.5',!!r.rightAngles,...(r.symmetricOctagon?[true,r.overallWidth,r.overallHeight,r.contourFeatures]:[])])}
+function needsGeometryConfirmation(r:Room){if(r.shape!=='polygon'||r.geometryMode!=='measured')return false;const g=measuredGeometry(r);return g.ok&&(!!r.rightAngles||!!r.symmetricOctagon||g.maxError>1e-6)&&r.geometryConfirmed!==geometrySignature(r)}
 function unverifiedMeasuredRooms(project: Project): Room[] {
   return project.rooms.filter(r=>rectangleMismatch(r)||needsGeometryConfirmation(r)||(r.shape==='polygon'&&(r.geometryMode==='measured'&&!measuredGeometry(r).ok||!!r.reference0&&(r.geometryMode!=='measured'||!measuredGeometry(r).ok)))||(roomHasFeatures(r)&&!featureResult(r)?.ok))
 }
@@ -421,7 +426,7 @@ export default function App() {
     }
     const versionMessage = (event: MessageEvent) => {
       if (event.source === navigator.serviceWorker?.controller && event.data?.type === 'CEILING_VERSION') {
-        setUpdateAvailable(event.data.version !== '0.7.69')
+        setUpdateAvailable(event.data.version !== '0.7.70')
       }
     }
     window.addEventListener('online', networkChanged)
@@ -1348,10 +1353,10 @@ export default function App() {
       <p className="muted">Загальна ширина та висота фактичного контуру, включно з дугами. Можна задати вручну, не змінюючи довжини сторін, діагоналі та форму креслення.</p>
       {(()=>{const manual=usesManualBounds(room.overallBoundsMode,room.overallWidth,room.overallHeight),automatic=automaticRoomBounds(room);return <>
         <div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:10}}>
-          <button type="button" aria-pressed={!manual} style={{...buttonStyle,background:!manual?'#ffb900':'#405263',color:!manual?'#18222c':'#fff'}} onClick={()=>updateRoom(room.id,{overallBoundsMode:'auto',overallWidth:undefined,overallHeight:undefined})}>Автоматично</button>
+          <button type="button" aria-pressed={!manual} style={{...buttonStyle,background:!manual?'#ffb900':'#405263',color:!manual?'#18222c':'#fff'}} onClick={()=>updateRoom(room.id,{overallBoundsMode:'auto',overallWidth:undefined,overallHeight:undefined,symmetricOctagon:false})}>Автоматично</button>
           <button type="button" aria-pressed={manual} style={{...buttonStyle,background:manual?'#ffb900':'#405263',color:manual?'#18222c':'#fff'}} onClick={()=>{if(!manual)updateRoom(room.id,{overallBoundsMode:'manual',overallWidth:automatic?String(automatic.width):'',overallHeight:automatic?String(automatic.height):''})}}>Вручну</button>
         </div>
-        {manual?<><p className="muted">Введені вручну габарити мають пріоритет і не змінюються автоматично.</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12}}>
+        {manual?<><p className="muted">Введені вручну габарити не змінюються автоматично. Для симетричного восьмикутника вони використовуються для побудови.</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12}}>
           <label style={labelStyle}>Габаритна ширина, см<CmInput key={room.id+'overallWidth'} style={inputStyle} value={room.overallWidth} onChange={v=>updateRoom(room.id,{overallWidth:v,overallBoundsMode:'manual'})} placeholder="0"/></label>
           <label style={labelStyle}>Габаритна висота, см<CmInput key={room.id+'overallHeight'} style={inputStyle} value={room.overallHeight} onChange={v=>updateRoom(room.id,{overallHeight:v,overallBoundsMode:'manual'})} placeholder="0"/></label>
         </div>{automatic&&<p className="muted">За геометрією: {formatCm(automatic.width)} × {formatCm(automatic.height)}.</p>}</>:automatic?<><div className="info-row"><span>Габаритна ширина</span><b>{formatCm(automatic.width)}</b></div><div className="info-row"><span>Габаритна висота</span><b>{formatCm(automatic.height)}</b></div><p style={{color:'#60c692'}}>✓ За замірами: висота вздовж A–B, ширина перпендикулярно. Перераховується при зміні замірів.</p></>:<p style={{color:'#ffd27a'}}>Недостатньо підтверджених замірів для автоматичних габаритів. Якщо всі кути прямі, познач це в побудові; інакше додай діагоналі або введи габарити вручну.</p>}
@@ -1374,16 +1379,18 @@ export default function App() {
   function toleranceEditor(room:Room){return <label style={labelStyle}>Допустима похибка заміру, см<NumericInput style={inputStyle} value={room.measurementToleranceCm??'0.5'} onChange={v=>updateRoom(room.id,{measurementToleranceCm:v,geometryConfirmed:undefined})}/><small className="muted">За замовчуванням 0,5 см. Введені заміри не змінюються.</small></label>}
   function geometryEditor(room: Room) {
     const enabled=room.geometryMode==='measured', result=enabled?measuredGeometry(room):null
-    const suggestions=enabled&&result&&!result.ok&&!room.reference0&&room.sides.every(s=>Number(s.length)>0)?suggestMissingDiagonals(sketchPoints(room),room.diagonals||{}):null
+    const suggestions=enabled&&result&&!result.ok&&!room.reference0&&!room.symmetricOctagon&&room.sides.every(s=>Number(s.length)>0)?suggestMissingDiagonals(sketchPoints(room),room.diagonals||{}):null
     return <div style={{marginTop:14,padding:12,border:'1px solid #647586',borderRadius:10}}>
       {toleranceEditor(room)}
-      {!room.reference0&&<label style={{display:'flex',gap:8,alignItems:'center',marginBottom:10}}><input type="checkbox" checked={!!room.rightAngles} onChange={e=>updateRoom(room.id,{rightAngles:e.target.checked,geometryConfirmed:undefined})}/>Усі кути прямі (90° або 270°) — будувати без обов'язкових діагоналей</label>}
+      {!room.reference0&&<label style={{display:'flex',gap:8,alignItems:'center',marginBottom:10}}><input type="checkbox" checked={!!room.rightAngles} onChange={e=>updateRoom(room.id,{rightAngles:e.target.checked,symmetricOctagon:e.target.checked?false:room.symmetricOctagon,geometryConfirmed:undefined})}/>Усі кути прямі (90° або 270°) — будувати без обов'язкових діагоналей</label>}
+      {!room.reference0&&room.sides.length===8&&<><label style={{display:'flex',gap:8,alignItems:'center',marginBottom:10}}><input type="checkbox" checked={!!room.symmetricOctagon} onChange={e=>updateRoom(room.id,{symmetricOctagon:e.target.checked,rightAngles:e.target.checked?false:room.rightAngles,geometryConfirmed:undefined,...(e.target.checked?{overallBoundsMode:'manual' as const}: {})})}/>Симетричний восьмикутник — побудувати за габаритами без діагоналей</label>{room.symmetricOctagon&&<p className="muted">Підтверди, що A–B та E–F паралельні, C–D та G–H перпендикулярні до них, а чотири кутові зрізи симетричні. Введи ширину й висоту під кресленням. Перед розкроєм перевір форму та заміри.</p>}</>}
       <div style={{display:'flex',gap:10,flexWrap:'wrap'}}>
         <button type="button" aria-pressed={!enabled} style={{...buttonStyle,background:!enabled?'#ffb900':'#405263',color:!enabled?'#18222c':'#fff'}} onClick={()=>updateRoom(room.id,{geometryMode:'sketch'})}>Ескіз вручну</button>
         <button type="button" aria-pressed={enabled} style={{...buttonStyle,background:enabled?'#ffb900':'#405263',color:enabled?'#18222c':'#fff'}} onClick={()=>updateRoom(room.id,{geometryMode:'measured'})}>Побудувати за розмірами</button>
       </div>
-      {result ? result.ok ? <p style={{color:'#60c692',marginBottom:0}}>✓ Базовий контур за замірами · площа {formatNumber(result.area)} м² · найбільша розбіжність {(result.maxError*100).toFixed(2)} см. Перевір форму візуально.</p> : <p style={{color:'#ffd27a',marginBottom:0}}>Не підтверджено: {result.reason} Поки показано вихідний ескіз, друк і публікація заблоковані.</p> : <p className="muted" style={{marginBottom:0}}>Перетягни точки за формою стелі. Внеси сторони; якщо всі кути прямі, підтвердь це прапорцем. Інакше внеси контрольні діагоналі.</p>}
+      {result ? result.ok ? <p style={{color:'#60c692',marginBottom:0}}>✓ Базовий контур за замірами · площа {formatNumber(result.area)} м² · найбільша розбіжність {(result.maxError*100).toFixed(2)} см. Перевір форму візуально.</p> : <p style={{color:'#ffd27a',marginBottom:0}}>Не підтверджено: {result.reason} Поки показано вихідний ескіз, друк і публікація заблоковані.</p> : <p className="muted" style={{marginBottom:0}}>Перетягни точки за формою стелі. Внеси сторони; якщо всі кути прямі або стеля — симетричний восьмикутник, підтвердь відповідний режим. Інакше внеси контрольні діагоналі.</p>}
       {suggestions&&suggestions.length>0&&<div style={{marginTop:12}}><b>{room.rightAngles?'Якщо прямі кути не підтверджуються замірами:':'Для побудови виміряй ці діагоналі:'}</b><p className="muted">Запропоновано мінімальний набір для триангуляції за ескізом. Перевір, що між точками немає перешкод.</p>{suggestions.map(k=><label key={k} style={labelStyle}>{k.replace('-','–')}, см<NumericInput commitOnBlur style={inputStyle} value={metresToCm(room.diagonals?.[k])} onChange={v=>updateDiagonal(room,k,cmToMetres(v))} placeholder="0"/></label>)}</div>}
+      {result&&!result.ok&&room.symmetricOctagon&&!room.reference0&&<button type="button" className="button secondary" onClick={()=>updateRoom(room.id,{symmetricOctagon:false,geometryConfirmed:undefined})}>Відмовитися від симетрії та побудувати за діагоналями</button>}
       {result&&!result.ok&&room.rightAngles&&!room.reference0&&<button type="button" className="button secondary" onClick={()=>updateRoom(room.id,{rightAngles:false,geometryConfirmed:undefined})}>Побудувати за діагоналями без припущення прямих кутів</button>}
       {result?.ok&&needsGeometryConfirmation(room)&&<><p style={{color:'#ffd27a'}}>Перевір розраховані сторони та підтвердь геометрію перед експортом.</p><div>{result.points.map((p,i)=>{const q=result.points[(i+1)%result.points.length],actual=Math.hypot(q.x-p.x,q.y-p.y),entered=Number(room.sides[i].length);return <div key={i}>{room.sides[i].label}: {formatCm(entered)} → {formatCm(actual)} ({((actual-entered)*100).toFixed(2)} см)</div>})}</div><button className="button primary" onClick={()=>updateRoom(room.id,{geometryConfirmed:geometrySignature(room)})}>Підтвердити геометрію</button></>}
     </div>
@@ -1401,8 +1408,10 @@ export default function App() {
       if(!freeSides.includes(side))return
       const conflicts=conflictingRounds(side)
       if(conflicts.length&&!window.confirm(`Хорда ${L(side)}–${L((side+1)%n)} має заокруглення R у точках ${conflicts.map(r=>L(r.corner)).join(', ')}. Замінити ці заокруглення дугою між кінцями хорди? Інші дуги й заокруглення залишаться.`))return
-      update({arcs:[...arcs,{side,rise:'',direction:'out'}],...(conflicts.length?{rounds:rounds.filter(r=>!conflicts.includes(r))}:{})})
+      update({arcs:[...arcs,{side,rise:'',measure:'length',direction:'out'}],...(conflicts.length?{rounds:rounds.filter(r=>!conflicts.includes(r))}:{})})
     }
+    const chord=(side:number)=>room.shape==='rectangle'?Number(side%2===0?room.width:room.length):Number(room.sides[side]?.length)
+    const legacyAsLength=arcs.filter(a=>a.measure!=='length'&&Number(a.rise)>chord(a.side)/2&&arcRiseFromLength(chord(a.side),Number(a.rise))!==null)
     const patchHole=(id:string,patch:Partial<Cutout>)=>update({cutouts:holes.map(h=>h.id===id?{...h,...patch}:h)})
     return <div style={{marginTop:18,padding:14,border:'1px solid #647586',borderRadius:10}}>
       <h3 style={{marginTop:0}}>Заокруглення, дуги та внутрішні вирізи</h3>
@@ -1412,8 +1421,9 @@ export default function App() {
       {rounds.map(r=><div key={r.corner} style={grid}><label style={labelStyle}>Кут {L(r.corner)} · R, см<CmInput style={inputStyle} value={r.radius} onChange={v=>update({rounds:rounds.map(x=>x.corner===r.corner?{...x,radius:v}:x)})}/></label><button type="button" className="button secondary" onClick={()=>update({rounds:rounds.filter(x=>x.corner!==r.corner)})}>Видалити {L(r.corner)}</button></div>)}
       <label style={labelStyle}>+ Дуга замість прямої сторони<select style={inputStyle} value="" disabled={!freeSides.length} onChange={e=>{if(e.target.value!=='')addArc(Number(e.target.value))}}><option value="">{freeSides.length?'Вибрати хорду…':'Усі хорди вже задані як дуги'}</option>{freeSides.map(i=><option key={i} value={i}>{L(i)}–{L((i+1)%n)}{conflictingRounds(i).length?' · є R у '+conflictingRounds(i).map(r=>L(r.corner)).join(', '):''}</option>)}</select></label>
       {freeSides.some(i=>conflictingRounds(i).length>0)&&<p className="muted">Хорди із заокругленими кінцями доступні. Для заміни радіуса R на дугу потрібне твоє підтвердження. Одночасно R на кінці та дугу на цій хорді програма не підтримує.</p>}
-      {arcs.map(a=><div key={a.side} style={grid}><label style={labelStyle}>Дуга {L(a.side)}–{L((a.side+1)%n)} · стріла, см<CmInput style={inputStyle} value={a.rise} onChange={v=>update({arcs:arcs.map(x=>x.side===a.side?{...x,rise:v}:x)})}/></label><label style={labelStyle}>Напрям<select style={inputStyle} value={a.direction} onChange={e=>update({arcs:arcs.map(x=>x.side===a.side?{...x,direction:e.target.value as 'out'|'in'}:x)})}><option value="out">Назовні</option><option value="in">Всередину</option></select></label><button type="button" className="button secondary" onClick={()=>update({arcs:arcs.filter(x=>x.side!==a.side)})}>Видалити дугу</button></div>)}
-      <p className="muted">Стріла — найбільша відстань від хорди до дуги. До половини довжини хорди (півколо).</p>
+      {legacyAsLength.length>0&&<button type="button" className="button secondary" onClick={()=>{if(window.confirm('Використати введені числа для '+legacyAsLength.map(a=>L(a.side)+'–'+L((a.side+1)%n)).join(', ')+' як довжину по кривій, а не стрілу? Числа залишаться без змін.'))update({arcs:arcs.map(a=>legacyAsLength.includes(a)?{...a,measure:'length'}:a)})}}>Використати введені числа як довжину заокруглень</button>}
+      {arcs.map(a=><div key={a.side} style={{...grid,marginTop:10}}><label style={labelStyle}>Дуга {L(a.side)}–{L((a.side+1)%n)} · спосіб заміру<select style={inputStyle} value={a.measure||'rise'} onChange={e=>update({arcs:arcs.map(x=>x.side===a.side?{...x,measure:e.target.value as 'length'|'rise'}:x)})}><option value="length">Довжина по кривій</option><option value="rise">Стріла прогину</option></select></label><label style={labelStyle}>{a.measure==='length'?'Довжина заокруглення, см':'Стріла, см'}<CmInput style={inputStyle} value={a.rise} onChange={v=>update({arcs:arcs.map(x=>x.side===a.side?{...x,rise:v}:x)})}/></label><label style={labelStyle}>Напрям<select style={inputStyle} value={a.direction} onChange={e=>update({arcs:arcs.map(x=>x.side===a.side?{...x,direction:e.target.value as 'out'|'in'}:x)})}><option value="out">Назовні</option><option value="in">Всередину</option></select></label><button type="button" className="button secondary" onClick={()=>update({arcs:arcs.filter(x=>x.side!==a.side)})}>Видалити дугу</button></div>)}
+      <p className="muted">Довжина заокруглення — замір рулеткою по кривій. Хорду беремо зі сторони базового контуру, повторно вводити її не треба. Стріла — альтернативний замір прогину. При зміні способу введене число зберігається. Підтримуються дуги до півкола.</p>
       <h4>Внутрішні вирізи</h4>
       <p className="muted">Відступи: від точки A уздовж A→B та перпендикулярно від AB усередину. Для прямокутника це його початковий кут, для кола — центр.</p>
       <div style={{display:'flex',flexWrap:'wrap',gap:8}}>{(['rectangle','circle'] as const).map(kind=><button type="button" key={kind} className="button secondary" disabled={holes.length>=6} onClick={()=>update({cutouts:[...holes,{id:makeId(),kind,along:'',inward:'',width:'',height:''}]})}>+ {kind==='rectangle'?'Прямокутний виріз':'Круглий виріз'}</button>)}</div>
@@ -1479,7 +1489,7 @@ export default function App() {
       ...s,
       length: old[i]?.length || ''
     }))
-    updateRoom(room.id, { shape: 'polygon', sides: next, vertices: regularVertices(safeCount), diagonals: room.diagonals || {}, geometryMode:'sketch', contourFeatures:undefined, reference0:undefined })
+    updateRoom(room.id, { shape: 'polygon', sides: next, vertices: regularVertices(safeCount), diagonals: room.diagonals || {}, geometryMode:'sketch', contourFeatures:undefined, reference0:undefined, symmetricOctagon:false })
   }
 
   const panelStyle = {
@@ -1577,7 +1587,7 @@ export default function App() {
           <div className="company">НСК — Натяжні Стелі Коломия</div>
           <button className="nav-item" disabled={!cloud.session} onClick={()=>setCompanySettingsOpen(v=>!v)}><Settings size={18}/>Налаштування</button>
           <button className="nav-item" onClick={downloadLocalBackup}><Download size={18}/>Резервна копія</button>
-          <small>Версія 0.7.69</small>
+          <small>Версія 0.7.70</small>
         </div>
       </aside>
 
@@ -1591,7 +1601,7 @@ export default function App() {
           <div className="topbar-right" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             <span className="status-dot" style={{ background: networkOnline && cloud.status === 'Синхронізовано' ? '#60c692' : '#ffb900' }}/>
             <span>{networkOnline ? cloud.status : 'Офлайн · локальна робота'}</span>
-            <small>v0.7.69</small>
+            <small>v0.7.70</small>
             {offlineReady && <small title="Файли програми збережено на пристрої">Офлайн-запуск готовий</small>}
             {cloud.session ? <><button className="button secondary" disabled={!networkOnline || cloud.busy || !!cloud.conflict} onClick={() => void cloud.sync(undefined, true)}>Синхронізувати</button><button className="button secondary" disabled={cloud.busy} onClick={async () => { if (!confirm('Вийти з хмарного облікового запису? Локальні дані залишаться в браузері.')) return; setLoginError(''); try { if(cloud.session) await disableOwnerPush(cloud.session.user.id).catch(()=>{}); await cloud.logout() } catch (e) { setLoginError(String(e)) } }}>Вийти</button></> : <button className="button" disabled={!networkOnline || !cloud.ready} onClick={() => { setLoginError(''); setLoginOpen(v => !v) }}>Увійти</button>}
           </div>
@@ -1981,7 +1991,7 @@ export default function App() {
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <button
                   style={{ ...buttonStyle, background: activeRoom.shape === 'rectangle' ? '#ffb900' : '#405263', color: activeRoom.shape === 'rectangle' ? '#18222c' : '#fff' }}
-                  onClick={() => {if(activeRoom.shape==='rectangle')return;if((roomHasFeatures(activeRoom)||activeRoom.reference0)&&!confirm('Зміна форми скине точку 0, заокруглення, дуги та вирізи. Продовжити?'))return;updateRoom(activeRoom.id,{shape:'rectangle',sides:activeRoom.sides.length===4?activeRoom.sides:makeSides(4),contourFeatures:undefined,reference0:undefined})}}
+                  onClick={() => {if(activeRoom.shape==='rectangle')return;if((roomHasFeatures(activeRoom)||activeRoom.reference0)&&!confirm('Зміна форми скине точку 0, заокруглення, дуги та вирізи. Продовжити?'))return;updateRoom(activeRoom.id,{shape:'rectangle',sides:activeRoom.sides.length===4?activeRoom.sides:makeSides(4),contourFeatures:undefined,reference0:undefined,symmetricOctagon:false})}}
                 >Прямокутник</button>
                 <button
                   style={{ ...buttonStyle, background: activeRoom.shape === 'polygon' ? '#ffb900' : '#405263', color: activeRoom.shape === 'polygon' ? '#18222c' : '#fff' }}
