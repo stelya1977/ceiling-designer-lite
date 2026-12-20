@@ -45,6 +45,24 @@ function orient(points:GeometryPoint[],sketch:GeometryPoint[]) {
   const angle=Math.atan2(det,dot),co=Math.cos(angle),si=Math.sin(angle)
   return points.map(p=>({x:(p.x-c.x)*co-(p.y-c.y)*si,y:(p.x-c.x)*si+(p.y-c.y)*co}))
 }
+// Explicit model: convex, mirror-symmetric chamfered rectangle with AB/EF
+// vertical and CD/GH horizontal. Bounds are the base polygon extents.
+// Never infer symmetry from equal lengths alone; the operator must choose it.
+export function solveSymmetricOctagon(sides:readonly (string|number)[],diagonals:Record<string,string|number>,sketch:GeometryPoint[],width:unknown,height:unknown,tolerance=MEASUREMENT_TOLERANCE):GeometryResult {
+ const w=positive(width),h=positive(height),s=sides.map(positive)
+ if(s.length!==8||sketch.length!==8||!simple(sketch)||!s.every(v=>v>0)||!w||!h)return fail('Для симетричного восьмикутника потрібні 8 сторін, правильний ескіз і два габарити.')
+ const sign=Math.sign(signedArea(sketch))
+ if(sketch.some((p,i)=>cross(sketch[(i+7)%8],p,sketch[(i+1)%8])*sign<=eps))return fail('Симетричний восьмикутник має бути опуклим і мати послідовні кути A–H.')
+ const v=(s[0]+s[4])/2,u=(s[2]+s[6])/2,dx=(w-u)/2,dy=(h-v)/2
+ if(dx<=eps||dy<=eps)return fail('Габарити мають перевищувати довжини відповідних прямих сторін.')
+ const points=[{x:0,y:h-dy},{x:0,y:dy},{x:dx,y:0},{x:w-dx,y:0},{x:w,y:dy},{x:w,y:h-dy},{x:w-dx,y:h},{x:dx,y:h}].map(p=>({x:p.x,y:p.y*sign}))
+ let error=0,worst=''
+ const check=(a:number,b:number,d:number)=>{const e=Math.abs(distance(points[a],points[b])-d);if(e>error){error=e;worst=label(a,b)}}
+ s.forEach((d,i)=>check(i,(i+1)%8,d))
+ for(const [k,v] of Object.entries(diagonals||{})){if(!/^[A-H]-[A-H]$/.test(k))continue;const a=k.charCodeAt(0)-65,b=k.charCodeAt(2)-65,d=positive(v);if(d&&b-a>1&&!(a===0&&b===7))check(a,b,d)}
+ if(error>tolerance+eps)return fail(`Симетрія не підтверджується: ${worst}, розбіжність ${(error*100).toFixed(2)} см. Перевір заміри або використай звичайні діагоналі.`)
+ return {ok:true,points:orient(points,sketch),area:Math.abs(signedArea(points)),maxError:error}
+}
 // Construct a measured polygon via a non-crossing combinatorial triangulation.
 // The sketch selects the side of each measured triangle, including concave folds.
 // Every supplied distance, not only the triangulation edges, is checked.

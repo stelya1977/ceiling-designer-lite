@@ -12,3 +12,24 @@ const rect=[{x:0,y:3},{x:0,y:0},{x:4,y:0},{x:4,y:3}]
 for(const [direction,height] of [['out',3.5],['in',3]]){const c=f.buildContour(rect,{arcs:[{side:1,rise:'0.5',direction}]});a.equal(c.ok,true,c.reason);const v=projectedBounds(c.base,c.outline);a.equal(v.width,4);a.equal(v.height,height)}
 const c=f.buildContour(rect,{rounds:[{corner:1,radius:'0.5'}]});a.equal(c.ok,true,c.reason);a.equal(projectedBounds(c.base,c.outline).width,4)
 console.log('Automatic ceiling bounds assertions passed')
+
+ // White Oslavy case: two pairs of straight sides and four corner chords.
+const octSides=[1.58,1.3,1.71,1.3,1.58,1.3,1.71,1.3]
+const octSketch=[[0,2.51],[0,.93],[.91,0],[2.62,0],[3.53,.93],[3.53,2.51],[2.62,3.44],[.91,3.44]].map(([x,y])=>({x,y}))
+const oct=g.solveSymmetricOctagon(octSides,{},octSketch,3.53,3.44,.005)
+a.equal(oct.ok,true,oct.reason)
+a.ok(Math.abs(oct.maxError-.001153334546)<1e-8)
+a.equal(projectedBounds(oct.points).width,3.53);a.equal(projectedBounds(oct.points).height,3.44)
+a.equal(g.solveSymmetricOctagon(octSides,{'A-E':1},octSketch,3.53,3.44,.005).ok,false)
+a.equal(g.solveSymmetricOctagon(octSides,{},octSketch,3.8,3.44,.005).ok,false)
+a.equal(g.solveMeasuredPolygon(octSides,{},octSketch,.005).ok,false)
+const arcs=[1,3,5,7].map((side,i)=>({side,rise:i===1?'1.432':'1.435',measure:'length',direction:'in'}))
+const oc=f.buildContour(oct.points,{arcs})
+a.equal(oc.ok,true,oc.reason)
+a.ok(Math.abs(f.outerCurveLength(oc)-5.737)<1e-8)
+a.equal(projectedBounds(oc.base,oc.outline).width,3.53);a.equal(projectedBounds(oc.base,oc.outline).height,3.44)
+a.ok(Math.abs(f.arcRiseFromLength(1.3,1.435)-.260488262882)<1e-8)
+a.equal(f.arcRiseFromLength(1.3,1.2),null)
+a.equal(f.arcRiseFromLength(1.3,2.1),null)
+a.equal(f.buildContour(oct.points,{arcs:arcs.map(({measure,...v})=>v)}).ok,false)
+console.log('Arc length and symmetric octagon assertions passed')
